@@ -4,6 +4,7 @@ import { Users, Upload, Loader2 } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
 import { setLocalRole } from '@/lib/RoleContext';
+import { saveUserRole } from '@/lib/saveUserRole';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -76,7 +77,8 @@ export default function CoachOnboarding({ userType = 'coach' }) {
         });
       }
       if (user) {
-        await base44.auth.updateMe({ user_type: 'coach' }).catch(() => {});
+        // Must succeed (retried); a failure surfaces below instead of being swallowed.
+        await saveUserRole('coach');
       }
       setLocalRole('coach');
       clearTimeout(timeout);
@@ -88,8 +90,14 @@ export default function CoachOnboarding({ userType = 'coach' }) {
     }
   };
 
-  const handleSkip = () => {
-    if (user) base44.auth.updateMe({ user_type: 'coach' }).catch(() => {});
+  const handleSkip = async () => {
+    setError(null);
+    try {
+      if (user) await saveUserRole('coach');
+    } catch (err) {
+      setError("We couldn't save your coach role. Check your connection and try again.");
+      return;
+    }
     setLocalRole('coach');
     navigate('/coach');
   };
