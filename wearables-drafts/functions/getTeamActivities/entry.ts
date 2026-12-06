@@ -3,14 +3,16 @@
 // Activation: approve the proposed entities, copy src/lib/wearables/{sharing,normalize}.js
 // into base44/shared/, move this folder to base44/functions/getTeamActivities.
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
-import { filterActivityForCoach, connectionFieldsToSharing } from '../../shared/wearables/sharing.js';
+import { filterActivityForCoach } from '../../shared/wearables/sharing.js';
+import { consentFor } from '../../shared/wearablesServer.ts';
 
 /**
  * Coach view of athletes' device activities, following the getTeamCompletions pattern:
  * the caller must coach the athlete through an ACTIVE TeamMembership (admins bypass),
- * and each activity is filtered by that athlete's sharing settings. Duplicates and
- * anything not shared are dropped. Raw payloads, FIT files and routes (unless the
- * athlete opted in) are never returned.
+ * and each activity is filtered by the athlete's effective SHARE consent from the
+ * ConsentLedger (nothing by default; minors need teen AND guardian; capped by
+ * collection). Duplicates and anything not shared are dropped. Location is never
+ * stored or returned. View only: no bulk export of minors' metrics.
  * Body: { team_id, athlete_emails?: string[], from?: ISO date, to?: ISO date }
  */
 Deno.serve(async (req) => {
@@ -36,11 +38,10 @@ Deno.serve(async (req) => {
     if (!authorized.size) return Response.json({ activities: [] });
 
     const results = await Promise.all([...authorized].map(async (email) => {
-      // Sharing lives on the athlete's primary DeviceConnection (proposed fields).
-      const conns = await svc.DeviceConnection.filter({ user_email: email }, '-updated_date', 20);
-      const primary = conns.find((c) => c.is_primary) || conns[0];
-      if (!primary || primary.coach_sharing_revoked) return [];
-      const sharing = connectionFieldsToSharing(primary);
+      const athlete = (await svc.User.filter({ email }, '-created_date', 1))[0];
+      if (!athlete) return [];
+      const { coachVisible: sharing } = await consentFor(svc, athlete);
+      if (!Object.values(sharing).some(Boolean)) return [];
       const query: Record<string, unknown> = { user_email: email, import_status: 'imported' };
       if (from || to) query.started_at = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) };
       const acts = await svc.Activity.filter(query, '-started_at', 200);
