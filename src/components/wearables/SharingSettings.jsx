@@ -1,73 +1,50 @@
 import React, { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
-import { Label } from '@/components/ui/label';
-import { SHARE_CATEGORIES, describeSharing, normalizeSharing, revokeAllSharing } from '@/lib/wearables/sharing';
-import { updateSharing } from '@/lib/wearables/api';
+import { describeCategories } from '@/lib/wearables/sharing';
+import { withdrawConsent } from '@/lib/wearables/api';
 
 /**
- * What the coach sees, with per-category switches and a one-tap "stop sharing".
- * Calls onChange(sharing) after a successful save.
+ * Current consents and one-tap withdrawal (Counsel memo §2.6).
+ *  - Stop sharing: coach access ends immediately.
+ *  - Stop collecting: every watch service is disconnected (tokens revoked), sync and
+ *    exports stop; optional deletion is completed within 45 days (backups within 6 months).
  */
-export default function SharingSettings({ sharing, onChange, title = '3. What your coach can see' }) {
-  const [state, setState] = useState(normalizeSharing(sharing));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [savedNote, setSavedNote] = useState('');
+export default function SharingSettings({ step, collect, share, needs = {}, onWithdrawn }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const c = describeCategories(collect);
+  const s = describeCategories(share);
 
-  const save = async (next) => {
-    const prev = state;
-    setState(next);
-    setSaving(true);
-    setError('');
-    setSavedNote('');
+  const withdraw = async (kind, deleteData = false) => {
+    setBusy(true);
+    setMsg('');
     try {
-      const res = await updateSharing(next);
-      onChange?.(next);
-      setSavedNote(res?.previewOnly ? 'Preview only: not saved yet.' : 'Saved.');
+      await withdrawConsent({ kind, deleteData });
+      onWithdrawn(kind);
+      setMsg(kind === 'share' ? 'Sharing stopped. Your coach no longer sees this data.'
+        : deleteData ? 'Collection stopped and deletion requested. It will be completed within 45 days.'
+          : 'Collection stopped and watch services disconnected.');
     } catch (err) {
-      setState(prev);
-      setError(err?.message || 'Could not save sharing settings. Please try again.');
+      setMsg(err?.message || 'Could not update.');
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   };
 
-  const { shared, notShared } = describeSharing(state);
-
   return (
     <Card>
-      <CardHeader><CardTitle className="text-base">{title}</CardTitle></CardHeader>
-      <CardContent className="space-y-4">
-        <ul className="space-y-3">
-          {SHARE_CATEGORIES.map((c) => (
-            <li key={c.key} className="flex items-start justify-between gap-3">
-              <div>
-                <Label htmlFor={`share-${c.key}`} className="font-medium text-sm">{c.label}</Label>
-                <p className="text-xs text-muted-foreground">{c.description}</p>
-              </div>
-              <Switch
-                id={`share-${c.key}`}
-                checked={state[c.key]}
-                disabled={saving}
-                onCheckedChange={(v) => save({ ...state, [c.key]: v })}
-                aria-label={`Share ${c.label} with coach`}
-              />
-            </li>
-          ))}
-        </ul>
-        <div className="rounded-lg bg-muted/50 border border-border p-3 text-xs space-y-1">
-          <p><strong>Your coach sees:</strong> {shared.length ? shared.join(', ') : 'nothing from your watch'}.</p>
-          <p><strong>Never shared:</strong> {notShared.length ? notShared.join(', ') : 'nothing is hidden'}. Raw device files are never shown to coaches.</p>
+      <CardHeader><CardTitle className="text-base">{step ? `${step}. ` : ''}Your choices</CardTitle></CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <p><strong>Collected:</strong> {c.shared.length ? c.shared.join(', ') : 'nothing'}{needs.collect?.length ? ' (waiting on consent)' : ''}</p>
+        <p><strong>Shared with your coach:</strong> {s.shared.length ? s.shared.join(', ') : 'nothing'}{needs.share?.length ? ' (waiting on consent)' : ''}</p>
+        <p className="text-xs text-muted-foreground">GPS location and routes are never collected.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" disabled={busy || !s.shared.length} onClick={() => withdraw('share')}>Stop sharing with coach</Button>
+          <Button size="sm" variant="outline" disabled={busy || !c.shared.length} onClick={() => withdraw('collect')}>Stop collecting</Button>
+          <Button size="sm" variant="destructive" disabled={busy} onClick={() => withdraw('collect', true)}>Stop and delete my watch data</Button>
         </div>
-        <div className="flex items-center gap-3 flex-wrap">
-          <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => save(revokeAllSharing())}>
-            Stop sharing everything
-          </Button>
-          {savedNote && <span className="text-xs text-muted-foreground" role="status">{savedNote}</span>}
-          {error && <span className="text-xs text-destructive" role="alert">{error}</span>}
-        </div>
+        {msg && <p className="text-muted-foreground" role="status">{msg}</p>}
       </CardContent>
     </Card>
   );
