@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 import { useAuth } from '@/lib/AuthContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { resolveCommentParticipants } from '@/lib/commentParticipants';
 
 export default function WorkoutComments({ workoutId, role = 'athlete' }) {
   const { user } = useAuth();
@@ -35,12 +36,15 @@ export default function WorkoutComments({ workoutId, role = 'athlete' }) {
   // Add comment mutation
   const addCommentMutation = useMutation({
     mutationFn: async (content) => {
+      // Record who else may read this comment (the athlete and their coach(es)).
+      const participants = await resolveCommentParticipants(workoutId, user, role);
       return base44.entities.WorkoutComment.create({
         workout_id: workoutId,
         user_email: user.email,
         user_name: user.full_name || user.email,
         role: role,
         content: content,
+        ...participants,
       });
     },
     onSuccess: () => {
