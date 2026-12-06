@@ -112,7 +112,7 @@ function roleCategories(entry, currentNoticeVersion) {
  * @returns {{categories, needs: string[], parties: object}}
  *   needs: e.g. ['teen'], ['guardian'], ['adult_reconsent_at_18'], ['teen_reconsent_notice']
  */
-export function effectiveConsent(ledger = [], { kind, ageStatus, birthDate, now = new Date(), currentNoticeVersion = NOTICE_VERSION } = {}) {
+export function effectiveConsent(ledger = [], { kind, ageStatus, birthDate, now: _now = new Date(), currentNoticeVersion = NOTICE_VERSION } = {}) {
   if (!KINDS.includes(kind)) throw new Error('Invalid consent kind');
   const none = normalizeCategories({});
   if (ageStatus === 'minor_needs_guardian') {

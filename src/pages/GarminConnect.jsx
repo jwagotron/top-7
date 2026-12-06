@@ -55,8 +55,8 @@ export default function GarminConnect() {
   const role = minor ? 'teen' : 'adult';
   const eligible = age && (age.status === 'minor_needs_guardian' || age.status === 'adult');
   const ctx = { ageStatus: age?.status, birthDate: age?.birthDate };
-  const collect = useMemo(() => (eligible ? effectiveConsent(ledger, { kind: 'collect', ...ctx }) : null), [ledger, eligible, age]); // eslint-disable-line react-hooks/exhaustive-deps
-  const share = useMemo(() => (eligible ? effectiveConsent(ledger, { kind: 'share', ...ctx }) : null), [ledger, eligible, age]); // eslint-disable-line react-hooks/exhaustive-deps
+  const collect = useMemo(() => (eligible ? effectiveConsent(ledger, { kind: 'collect', ...ctx }) : null), [ledger, eligible, age]);
+  const share = useMemo(() => (eligible ? effectiveConsent(ledger, { kind: 'share', ...ctx }) : null), [ledger, eligible, age]);
   const myCollectDone = ledger.some((e) => e.actor_role === role && e.kind === 'collect' && e.action === 'grant' && e.notice_version === NOTICE_VERSION);
   const myShareDone = ledger.some((e) => e.actor_role === role && e.kind === 'share' && e.notice_version === NOTICE_VERSION);
   const myCollected = useMemo(() => {
