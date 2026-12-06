@@ -1,11 +1,14 @@
 // @ts-nocheck
 // DRAFT — NOT DEPLOYED. See wearables-drafts/README.md.
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
-import { filterDailyMetricForCoach, connectionFieldsToSharing } from '../../shared/wearables/sharing.js';
+import { filterDailyMetricForCoach } from '../../shared/wearables/sharing.js';
+import { consentFor } from '../../shared/wearablesServer.ts';
 
 /**
  * Coach view of ONE athlete's daily wellness (sleep, HRV/resting HR, readiness).
- * Every category is opt-in by the athlete; with nothing shared this returns [].
+ * Nothing is shared by default: the effective SHARE consent (teen AND guardian for
+ * minors, capped by collection) is read from the ConsentLedger on every request, so a
+ * withdrawal takes effect immediately. View only: no export endpoint exists.
  * Body: { athlete_email, from: 'YYYY-MM-DD', to: 'YYYY-MM-DD' }
  */
 Deno.serve(async (req) => {
@@ -23,10 +26,10 @@ Deno.serve(async (req) => {
       if (!m.length) return Response.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const conns = await svc.DeviceConnection.filter({ user_email: email }, '-updated_date', 20);
-    const primary = conns.find((c) => c.is_primary) || conns[0];
-    if (!primary || primary.coach_sharing_revoked) return Response.json({ metrics: [] });
-    const sharing = connectionFieldsToSharing(primary);
+    const athlete = (await svc.User.filter({ email }, '-created_date', 1))[0];
+    if (!athlete) return Response.json({ metrics: [] });
+    const { coachVisible } = await consentFor(svc, athlete);
+    const sharing = coachVisible;
 
     const query: Record<string, unknown> = { user_email: email };
     if (from || to) query.date = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) };
