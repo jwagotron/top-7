@@ -224,7 +224,10 @@ export default function AthleteProfile() {
   const completedIds = new Set(completions.filter(c => c.status === 'completed').map(c => c.planned_workout_id));
   const today = new Date();
   const pastWorkouts = plannedWorkouts.filter(w => parseDateOnly(w.scheduled_date) <= today);
-  const compliance = pastWorkouts.length > 0 ? Math.round((completedIds.size / pastWorkouts.length) * 100) : 0;
+  // Count only due workouts that were completed. Athletes can finish future workouts early,
+  // which used to push this above the total (e.g. "4 of 2", 200%).
+  const pastCompletedCount = pastWorkouts.filter(w => completedIds.has(w.id)).length;
+  const compliance = pastWorkouts.length > 0 ? Math.round((pastCompletedCount / pastWorkouts.length) * 100) : 0;
 
   const totalDistanceKm = completions
     .filter(c => c.status === 'completed' && c.distance_logged_km)
@@ -348,7 +351,7 @@ export default function AthleteProfile() {
         {pastWorkouts.length > 0 && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <StatCard
-              icon={CalendarCheck} label="Completed" value={completedIds.size}
+              icon={CalendarCheck} label="Completed" value={pastCompletedCount}
               sub={`of ${pastWorkouts.length} workouts`}
               color="text-secondary" bg="bg-secondary/10"
             />
