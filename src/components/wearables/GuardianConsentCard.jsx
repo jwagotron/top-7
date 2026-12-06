@@ -6,117 +6,79 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { validateGuardianRequest } from '@/lib/wearables/consent';
 import { buildGuardianEmail } from '@/lib/wearables/guardianEmail';
-import { requestGuardianConsent, revokeConsent } from '@/lib/wearables/api';
+import { requestGuardianReview } from '@/lib/wearables/api';
 
-const STATUS_COPY = {
-  none: { label: 'Not requested', tone: 'outline' },
-  pending: { label: 'Waiting for guardian', tone: 'secondary' },
-  granted: { label: 'Approved', tone: 'default' },
-  revoked: { label: 'Withdrawn', tone: 'destructive' },
-  expired: { label: 'Link expired', tone: 'destructive' },
-  declined: { label: 'Declined', tone: 'destructive' },
+const LABELS = {
+  none: 'Not requested',
+  pending: 'Waiting for guardian',
+  completed: 'Guardian responded',
+  declined: 'Declined',
+  expired: 'Link expired',
 };
 
 /**
- * Step 2 for athletes 13-17: ask a parent or guardian to approve.
- * The guardian approves from a link in their email (see GuardianConfirm page).
- * Props: athleteEmail, athleteName, sharing, state ('none'|'pending'|...), onStateChange(state)
+ * Minor athletes: ask a parent or guardian to review. The guardian makes their own,
+ * separate collect and share choices on their own page; the athlete cannot approve
+ * on their behalf. Email sending is NOT wired (see wearables-drafts/README.md).
  */
-export default function GuardianConsentCard({ athleteEmail, athleteName, sharing, state = 'none', onStateChange }) {
-  const [guardianName, setGuardianName] = useState('');
-  const [guardianEmail, setGuardianEmail] = useState('');
-  const [busy, setBusy] = useState(false);
+export default function GuardianConsentCard({ step, athleteEmail, athleteName, status = 'none', onStatusChange }) {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [error, setError] = useState('');
-  const [note, setNote] = useState('');
-  const [showEmail, setShowEmail] = useState(false);
-
-  const preview = useMemo(
-    () => buildGuardianEmail({ guardianName, athleteName, confirmUrl: 'https://top-7.app/guardian-confirm?token=…', sharing }),
-    [guardianName, athleteName, sharing],
-  );
+  const [busy, setBusy] = useState(false);
+  const [showDraft, setShowDraft] = useState(false);
+  const draft = useMemo(() => buildGuardianEmail({ guardianName: name, athleteName }), [name, athleteName]);
 
   const send = async (e) => {
     e.preventDefault();
+    const check = validateGuardianRequest({ athleteEmail, guardianEmail: email, guardianName: name });
+    if (!check.ok) { setError(check.error); return; }
     setError('');
-    setNote('');
-    const check = validateGuardianRequest({ athleteEmail, guardianEmail, guardianName });
-    if (!check.ok) {
-      setError(check.error);
-      return;
-    }
     setBusy(true);
     try {
-      const res = await requestGuardianConsent({ guardianName, guardianEmail, sharing });
-      onStateChange?.('pending');
-      setNote(res?.previewOnly
-        ? 'Preview only: no email was sent. Guardian emails will start once Top 7 turns on device sync.'
-        : `We emailed ${guardianEmail.trim()}. The link works for 7 days.`);
+      await requestGuardianReview({ guardianName: name, guardianEmail: email });
+      onStatusChange('pending');
     } catch (err) {
-      setError(err?.message || 'Could not send the request. Please try again.');
+      setError(err?.message || 'Could not send the request.');
     } finally {
       setBusy(false);
     }
   };
-
-  const withdraw = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const res = await revokeConsent({ reason: 'athlete_withdrew' });
-      onStateChange?.('revoked');
-      setNote(res?.previewOnly ? 'Preview only: nothing was changed.' : 'Permission withdrawn. Watch syncing has stopped.');
-    } catch (err) {
-      setError(err?.message || 'Could not withdraw permission. Please try again.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const s = STATUS_COPY[state] || STATUS_COPY.none;
-  const canRequest = ['none', 'revoked', 'expired', 'declined'].includes(state);
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-        <CardTitle className="text-base">2. Parent or guardian approval</CardTitle>
-        <Badge variant={s.tone}>{s.label}</Badge>
+      <CardHeader className="flex flex-row items-center justify-between">
+        <CardTitle className="text-base">{step ? `${step}. ` : ''}Parent or guardian permission</CardTitle>
+        <Badge variant="outline">{LABELS[status] || status}</Badge>
       </CardHeader>
-      <CardContent className="space-y-3">
-        <p className="text-sm text-muted-foreground">
-          A parent or guardian must approve before Top 7 collects any data from your watch. They can withdraw permission at any time.
+      <CardContent className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          Because you're under 18, nothing is collected from a watch until both you and a parent or guardian agree.
+          They choose separately what may be collected and what, if anything, your coach can see.
         </p>
-        {canRequest && (
+        {status !== 'pending' && status !== 'completed' && (
           <form onSubmit={send} className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="guardian-name">Parent or guardian name</Label>
-                <Input id="guardian-name" value={guardianName} onChange={(e) => setGuardianName(e.target.value)} autoComplete="off" />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="guardian-email">Parent or guardian email</Label>
-                <Input id="guardian-email" type="email" value={guardianEmail} onChange={(e) => setGuardianEmail(e.target.value)} autoComplete="off" />
-              </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="g-name">Parent or guardian name</Label>
+              <Input id="g-name" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
-            <div className="flex gap-2 flex-wrap">
-              <Button type="submit" size="sm" disabled={busy}>{busy ? 'Sending…' : 'Send approval request'}</Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setShowEmail((v) => !v)}>
-                {showEmail ? 'Hide email' : 'See the email they get'}
+            <div className="space-y-1.5">
+              <Label htmlFor="g-email">Parent or guardian email</Label>
+              <Input id="g-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            </div>
+            {error && <p className="text-destructive" role="alert">{error}</p>}
+            <div className="flex gap-2">
+              <Button type="submit" size="sm" disabled={busy}>{busy ? 'Sending…' : 'Ask for permission'}</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setShowDraft((v) => !v)}>
+                {showDraft ? 'Hide email preview' : 'Preview email'}
               </Button>
             </div>
           </form>
         )}
-        {(state === 'pending' || state === 'granted') && (
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={withdraw}>
-            {state === 'pending' ? 'Cancel request' : 'Withdraw permission'}
-          </Button>
+        {status === 'pending' && <p>We'll let you know when your parent or guardian responds. The link lasts 7 days.</p>}
+        {showDraft && (
+          <pre className="whitespace-pre-wrap text-xs bg-muted rounded p-3">{`Subject: ${draft.subject}\n\n${draft.body}`}</pre>
         )}
-        {showEmail && (
-          <pre className="whitespace-pre-wrap text-xs bg-muted/50 border border-border rounded-lg p-3 max-h-72 overflow-auto">
-            {`Subject: ${preview.subject}\n\n${preview.body}`}
-          </pre>
-        )}
-        {note && <p className="text-xs text-muted-foreground" role="status">{note}</p>}
-        {error && <p className="text-xs text-destructive" role="alert">{error}</p>}
       </CardContent>
     </Card>
   );
