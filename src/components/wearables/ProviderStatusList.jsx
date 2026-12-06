@@ -15,7 +15,7 @@ export const PROVIDERS = [
     key: 'google_health',
     name: 'Fitbit and Pixel Watch',
     status: 'Planned',
-    detail: 'Coming through Google Health after Garmin.',
+    detail: 'Coming through the Google Health API after Garmin.',
   },
   {
     key: 'apple_health',
@@ -32,22 +32,26 @@ export const PROVIDERS = [
 ];
 
 const REASONS = {
-  dob_required: 'Confirm your age above first.',
-  under_13: 'Watch sync is for athletes 13 and older.',
-  legal_hold: 'Watch sync for athletes under 18 is not open yet.',
-  guardian_none: 'Waiting for parent or guardian approval.',
-  guardian_pending: 'Waiting for parent or guardian approval.',
-  guardian_revoked: 'Parent or guardian permission was withdrawn.',
-  guardian_expired: 'The approval link expired. Send a new request.',
-  guardian_declined: 'Your parent or guardian declined. You can send a new request.',
+  dob_required: 'Finish step 1 first.',
+  not_eligible: "Watch sync isn't available for this account.",
+  residency_required: 'Choose your state in step 1.',
+  outside_pilot_area: 'Watch sync is starting with a South Carolina pilot and is not open in your state yet.',
+  synthetic_only: 'Watch sync is in testing with test accounts only. It is not open to athletes yet.',
+  needs_teen: 'Choose what may be collected first.',
+  needs_guardian: 'Waiting for your parent or guardian.',
+  needs_teen_reconsent_notice: 'Our notice changed. Please review and agree again.',
+  needs_guardian_reconsent_notice: 'Our notice changed. Your parent or guardian needs to review it again.',
+  needs_adult: 'Choose what may be collected first.',
+  needs_adult_reconsent_at_18: "You're 18 now. Please review and give your own consent.",
+  needs_adult_reconsent_notice: 'Our notice changed. Please review and agree again.',
 };
 
-/** Step 4: sources. Connect buttons stay disabled until each integration ships. */
+/** Sources. Connect buttons stay disabled until each integration ships. */
 export default function ProviderStatusList({ gate }) {
   const blockedReason = gate && !gate.allowed ? REASONS[gate.reason] : null;
   return (
     <Card>
-      <CardHeader><CardTitle className="text-base">4. Connect a watch</CardTitle></CardHeader>
+      <CardHeader><CardTitle className="text-base">Connect a watch</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         {blockedReason && <p className="text-sm text-muted-foreground">{blockedReason}</p>}
         <ul className="divide-y divide-border">
