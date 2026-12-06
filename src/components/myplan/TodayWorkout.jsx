@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import { Button } from '@/components/ui/button';
-import { CheckCircle2, Clock, MapPin, Zap, StickyNote, Loader2, Moon, Flame, MessageSquare, Send } from 'lucide-react';
+import { CheckCircle2, Clock, MapPin, Zap, StickyNote, Loader2, Moon, Flame, MessageSquare } from 'lucide-react';
 import { useUnits } from '@/hooks/useUnits';
 import { cn } from '@/lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
