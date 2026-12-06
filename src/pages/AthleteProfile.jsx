@@ -147,10 +147,28 @@ export default function AthleteProfile() {
     enabled: !!athleteEmail,
   });
 
+  // Coaches can't read WorkoutCompletion records directly (only the athlete or an admin can),
+  // so go through getTeamCompletions, which checks the caller coaches this athlete and only
+  // returns completions of the planned workouts shown here. The athlete viewing their own
+  // profile keeps the direct read.
+  const viewingSelf = !!user?.email && user.email === athleteEmail;
+  const plannedIdsKey = plannedWorkouts.map(w => w.id).join(',');
   const { data: completions = [] } = useQuery({
-    queryKey: ['completions-athlete', athleteEmail],
-    queryFn: () => base44.entities.WorkoutCompletion.filter({ athlete_email: athleteEmail }, '-completed_at', 300),
-    enabled: !!athleteEmail,
+    queryKey: ['completions-athlete', athleteEmail, viewingSelf ? 'self' : plannedIdsKey],
+    queryFn: async () => {
+      if (viewingSelf) {
+        return base44.entities.WorkoutCompletion.filter({ athlete_email: athleteEmail }, '-completed_at', 300);
+      }
+      if (!plannedWorkouts.length) return [];
+      const res = await base44.functions.invoke('getTeamCompletions', {
+        athlete_emails: [athleteEmail],
+        planned_workout_ids: plannedWorkouts.map(w => w.id),
+      });
+      return res.data?.completions || [];
+    },
+    enabled: !!athleteEmail && !!user?.email && (viewingSelf || !loadingWorkouts),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   const { data: allMessages = [] } = useQuery({
