@@ -5,8 +5,7 @@ import { Dumbbell, Users } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 import { setLocalRole } from '@/lib/RoleContext';
 import { saveUserRole } from '@/lib/saveUserRole';
-import AthleteSetup from './AthleteSetup';
-import CoachOnboarding from './CoachOnboarding';
+import { setPendingOnboarding } from '@/lib/onboardingProgress';
 
 const roles = [
   {
@@ -30,8 +29,7 @@ const roles = [
 ];
 
 export default function OnboardingWizard() {
-  const { user, refetchUser } = useAuth();
-  const [step, setStep] = useState('choose'); // 'choose' | 'athlete' | 'coach'
+  const { user } = useAuth();
   const [selected, setSelected] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
@@ -57,13 +55,11 @@ export default function OnboardingWizard() {
       return;
     }
     setSaving(false);
+    // Setting the role unmounts this wizard, so record the setup step first;
+    // App renders CoachOnboarding / AthleteSetup until the user finishes or skips it.
+    setPendingOnboarding(user.email, selected);
     setLocalRole(selected); // reactive — RoleProvider state updates via custom event
-    if (selected === 'coach') setStep('coach');
-    else setStep('athlete');
   };
-
-  if (step === 'athlete') return <AthleteSetup userType="athlete" />;  
-  if (step === 'coach') return <CoachOnboarding userType="coach" />;
 
   return (
     <motion.div
