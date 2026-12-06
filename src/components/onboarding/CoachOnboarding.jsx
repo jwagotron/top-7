@@ -94,7 +94,7 @@ export default function CoachOnboarding({ userType = 'coach' }) {
     setError(null);
     try {
       if (user) await saveUserRole('coach');
-    } catch (err) {
+    } catch {
       setError("We couldn't save your coach role. Check your connection and try again.");
       return;
     }
