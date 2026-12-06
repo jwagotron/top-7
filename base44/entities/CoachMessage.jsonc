@@ -4,23 +4,93 @@
   "properties": {
     "sender_email": {
       "type": "string",
-      "description": "Sender email"
+      "description": "Sender email",
+      "rls": {
+        "update": {
+          "$or": [
+            {
+              "data.sender_email": "{{user.email}}"
+            },
+            {
+              "user_condition": {
+                "role": "admin"
+              }
+            }
+          ]
+        }
+      }
     },
     "sender_name": {
       "type": "string",
-      "description": "Sender display name"
+      "description": "Sender display name",
+      "rls": {
+        "update": {
+          "$or": [
+            {
+              "data.sender_email": "{{user.email}}"
+            },
+            {
+              "user_condition": {
+                "role": "admin"
+              }
+            }
+          ]
+        }
+      }
     },
     "recipient_email": {
       "type": "string",
-      "description": "Recipient email"
+      "description": "Recipient email",
+      "rls": {
+        "update": {
+          "$or": [
+            {
+              "data.sender_email": "{{user.email}}"
+            },
+            {
+              "user_condition": {
+                "role": "admin"
+              }
+            }
+          ]
+        }
+      }
     },
     "subject": {
       "type": "string",
-      "description": "Message subject"
+      "description": "Message subject",
+      "rls": {
+        "update": {
+          "$or": [
+            {
+              "data.sender_email": "{{user.email}}"
+            },
+            {
+              "user_condition": {
+                "role": "admin"
+              }
+            }
+          ]
+        }
+      }
     },
     "body": {
       "type": "string",
-      "description": "Message body"
+      "description": "Message body",
+      "rls": {
+        "update": {
+          "$or": [
+            {
+              "data.sender_email": "{{user.email}}"
+            },
+            {
+              "user_condition": {
+                "role": "admin"
+              }
+            }
+          ]
+        }
+      }
     },
     "read": {
       "type": "boolean",
