@@ -1,40 +1,45 @@
 // @ts-nocheck
-// DRAFT — NOT DEPLOYED.
+// DRAFT — NOT DEPLOYED. Withdrawal (memo §2.6). Callable by the athlete. A guardian
+// withdraws through a "withdraw" link/token flow or support (to be built with the
+// guardian-account decision).
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
-import { revokeRecord } from '../../shared/wearables/consent.js';
+import { classifyAge } from '../../shared/wearables/age.js';
+import { buildLedgerEntry, NOTICE_VERSION } from '../../shared/wearables/consent.js';
+import { noticeHash } from '../../shared/wearables/consentText.js';
+import { requestMeta, revokeAllProviders, queueDeletion } from '../../shared/wearablesServer.ts';
 
 /**
- * Athlete withdraws (or cancels a pending request). Effects:
- *  - latest pending/granted guardian ConsentRecord -> revoked
- *  - every DeviceConnection -> status 'disconnected', coach sharing revoked
- *  - provider tokens in DeviceCredential deleted and revoked upstream (Phase 2+)
- * Guardian-initiated revocation: a signed link in the confirmation email or via
- * Support (admin) — admin path uses by:'admin'. Body: { reason? }
+ * Body: { kind: 'share'|'collect', delete_data?: boolean }
+ *  share   -> coach access ends now (filters read the ledger on every request).
+ *  collect -> also revokes Garmin/Google tokens, disconnects, stops sync and any exports.
+ *  delete_data -> DataDeletionRequest (due in 45 days, backups within 6 months).
  */
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
     const user = await base44.auth.me();
     if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-    const { reason = '' } = await req.json().catch(() => ({}));
+    const { kind, delete_data } = await req.json();
+    if (kind !== 'share' && kind !== 'collect') return Response.json({ error: 'Invalid request.' }, { status: 400 });
+    const role = classifyAge(user.birth_date).status === 'adult' ? 'adult' : 'teen';
     const svc = base44.asServiceRole.entities;
-    const email = user.email.toLowerCase();
-
-    const open = await svc.ConsentRecord.filter({ athlete_email: email, status: { $in: ['pending', 'granted'] } }, '-requested_at', 20);
-    for (const r of open) {
-      const { id: _id, ...updates } = revokeRecord(r, { by: 'athlete', reason });
-      await svc.ConsentRecord.update(r.id, updates);
+    const meta = requestMeta(req);
+    const kinds = kind === 'collect' ? ['share', 'collect'] : ['share'];
+    for (const k of kinds) {
+      await svc.ConsentLedger.create(buildLedgerEntry({
+        athleteUserId: user.id, athleteEmail: user.email, actorRole: role, actorEmail: user.email,
+        kind: k, action: 'revoke', noticeVersion: NOTICE_VERSION, noticeHash: await noticeHash(k, role), ...meta,
+      }));
     }
-    const conns = await svc.DeviceConnection.filter({ user_email: email }, '-updated_date', 20);
-    const now = new Date().toISOString();
-    for (const c of conns) {
-      await svc.DeviceConnection.update(c.id, { status: 'disconnected', disconnected_at: now, coach_sharing_revoked: true });
+    let providers = [];
+    if (kind === 'collect') {
+      // revokeFns are wired per provider at activation (Garmin deregistration, Google oauth2 revoke).
+      providers = await revokeAllProviders(svc, user.email, {});
     }
-    // Phase 2+: for each DeviceCredential of this user, call the provider's
-    // deregistration/revoke endpoint, then delete the credential row.
-    return Response.json({ status: 'revoked', records: open.length, connections: conns.length });
+    if (delete_data) await queueDeletion(svc, { userEmail: user.email, userId: user.id, reason: 'user_withdrawal', requestedBy: role });
+    return Response.json({ ok: true, providers, deletionQueued: !!delete_data });
   } catch (error) {
     console.error('[revokeConsent] error:', error.message);
-    return Response.json({ error: 'Could not withdraw permission.' }, { status: 500 });
+    return Response.json({ error: 'Could not update.' }, { status: 500 });
   }
 });
