@@ -433,6 +433,38 @@ export default function AthleteProfile() {
               </CardContent>
             </Card>
 
+            {/* Latest post-workout check-ins */}
+            {feedback.length > 0 && (
+              <Card data-testid="athlete-profile-feedback">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-semibold flex items-center gap-2">
+                    <MessageSquare className="w-4 h-4 text-primary" /> Recent Feedback
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {[...feedback].reverse().slice(0, 5).map(fb => {
+                    const w = plannedWorkouts.find(p => p.id === fb.workout_id);
+                    return (
+                      <div key={fb.id} className="rounded-xl border border-border/40 p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-medium truncate">{w?.title || 'Workout'}</p>
+                          <p className="text-xs text-muted-foreground shrink-0">
+                            {fb.created_date ? format(new Date(fb.created_date), 'MMM d') : ''}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 text-xs">
+                          {fb.rpe && <Badge variant="outline" className="gap-1"><Zap className="w-3 h-3" /> RPE {fb.rpe}/10</Badge>}
+                          {fb.soreness && <Badge variant="outline" className="capitalize">Soreness: {fb.soreness}</Badge>}
+                          {fb.energy_level && <Badge variant="outline" className="gap-1 capitalize"><Heart className="w-3 h-3" /> {fb.energy_level}</Badge>}
+                        </div>
+                        {fb.notes && <p className="text-sm text-muted-foreground italic border-l-2 border-border pl-3">"{fb.notes}"</p>}
+                      </div>
+                    );
+                  })}
+                </CardContent>
+              </Card>
+            )}
+
             {/* RPE trend if available */}
             {feedback.filter(f => f.rpe).length > 2 && (
               <Card>
