@@ -4,6 +4,7 @@ import { Dumbbell, Loader2, CheckCircle2, Users, ArrowRight, AlertCircle } from 
 import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
 import { setLocalRole } from '@/lib/RoleContext';
+import { clearPendingOnboarding } from '@/lib/onboardingProgress';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -77,6 +78,7 @@ export default function AthleteSetup({ userType = 'athlete' }) {
   };
 
   const goToDashboard = () => {
+    clearPendingOnboarding();
     window.location.href = '/';
   };
 
