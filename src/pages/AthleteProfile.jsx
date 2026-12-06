@@ -159,9 +159,19 @@ export default function AthleteProfile() {
     enabled: !!athleteEmail && !!user?.email,
   });
 
+  // Coaches can't read AthleteFeedback records directly (only the athlete or an admin can),
+  // so go through getTeamFeedback, which checks the caller owns the team and the athlete
+  // is an active member. Without a team context, fall back to the direct read.
+  const feedbackTeamId = membership?.team_id || legacyMemberships[0]?.team_id || null;
   const { data: feedback = [] } = useQuery({
-    queryKey: ['feedback-athlete', athleteEmail],
-    queryFn: () => base44.entities.AthleteFeedback.filter({ athlete_email: athleteEmail }),
+    queryKey: ['feedback-athlete', athleteEmail, feedbackTeamId],
+    queryFn: async () => {
+      const rows = feedbackTeamId
+        ? (await base44.functions.invoke('getTeamFeedback', { team_id: feedbackTeamId, athlete_email: athleteEmail })).data?.feedback || []
+        : await base44.entities.AthleteFeedback.filter({ athlete_email: athleteEmail });
+      // Oldest first, so the RPE trend chart's slice(-12) shows the latest entries in order.
+      return [...rows].sort((a, b) => new Date(a.created_date || 0) - new Date(b.created_date || 0));
+    },
     enabled: !!athleteEmail,
   });
 
