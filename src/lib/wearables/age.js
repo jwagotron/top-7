@@ -50,3 +50,13 @@ export function classifyAge(dobString, today = new Date()) {
 export function isMinorStatus(status) {
   return status === 'minor_needs_guardian';
 }
+
+/** ISO date (YYYY-MM-DD) of the 18th birthday, or null. Feb 29 births -> Mar 1 in non-leap years. */
+export function eighteenthBirthday(dobString) {
+  const dob = parseDob(dobString);
+  if (!dob) return null;
+  const y = dob.y + ADULT_AGE;
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  if (dob.m === 2 && dob.d === 29 && !leap) return `${y}-03-01`;
+  return `${y}-${String(dob.m).padStart(2, '0')}-${String(dob.d).padStart(2, '0')}`;
+}
