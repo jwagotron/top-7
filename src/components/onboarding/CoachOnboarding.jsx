@@ -5,6 +5,7 @@ import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
 import { setLocalRole } from '@/lib/RoleContext';
 import { saveUserRole } from '@/lib/saveUserRole';
+import { clearPendingOnboarding } from '@/lib/onboardingProgress';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -82,6 +83,7 @@ export default function CoachOnboarding({ userType = 'coach' }) {
       }
       setLocalRole('coach');
       clearTimeout(timeout);
+      clearPendingOnboarding();
       navigate('/coach');
     } catch (err) {
       clearTimeout(timeout);
@@ -99,6 +101,7 @@ export default function CoachOnboarding({ userType = 'coach' }) {
       return;
     }
     setLocalRole('coach');
+    clearPendingOnboarding();
     navigate('/coach');
   };
 
