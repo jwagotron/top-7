@@ -7,6 +7,9 @@ import { useUnits } from '@/hooks/useUnits';
 import { cn } from '@/lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
+import WorkoutComments from '@/components/workouts/WorkoutComments';
+import WorkoutFeedbackDialog from '@/components/myplan/WorkoutFeedbackDialog';
+import { beginCompletion, endCompletion, findExistingCompletion } from '@/lib/completionGuard';
 
 const intensityConfig = {
   easy:      { label: 'Easy',       color: 'text-secondary',    bg: 'bg-secondary/10',    dot: 'bg-secondary' },
@@ -96,8 +99,12 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
   const completeMut = useMutation({
     mutationFn: async () => {
       let result;
-      if (completion?.id) {
-        result = await base44.entities.WorkoutCompletion.update(completion.id, {
+      // Reuse the existing record (from cache or, if missing/optimistic, the server)
+      // so repeated taps never create a second completion.
+      const knownId = completion?.id && !String(completion.id).startsWith('optimistic-') ? completion.id : null;
+      const existingId = knownId || (await findExistingCompletion(athleteEmail, workout.id))?.id;
+      if (existingId) {
+        result = await base44.entities.WorkoutCompletion.update(existingId, {
           status: 'completed',
           completed_at: new Date().toISOString(),
           notes: notes || undefined,
@@ -144,7 +151,7 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
             await base44.entities.Shoe.update(freshShoe.id, {
               mileage_km: (freshShoe.mileage_km || 0) + distanceToLog,
             });
-            const completionId = result?.id || completion?.id;
+            const completionId = result?.id || existingId;
             if (completionId) {
               await base44.entities.WorkoutCompletion.update(completionId, {
                 shoe_id: freshShoe.id,
@@ -187,6 +194,7 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
     },
     onSuccess: (data) => {
       setShowNotes(false);
+      setFeedbackOpen(true); // post-workout check-in: RPE, soreness, energy
       qc.invalidateQueries({ queryKey: ['shoes'] });
       toast.success('Workout completed! 🎉', {
         description: 'Great work — keep the momentum going.',
@@ -197,9 +205,16 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
       }
     },
     onSettled: () => {
+      if (workout?.id) endCompletion(workout.id);
       qc.invalidateQueries({ queryKey: ['completions', athleteEmail] });
     },
   });
+
+  const handleComplete = () => {
+    if (!workout?.id || completeMut.isPending) return;
+    if (!beginCompletion(workout.id)) return; // double tap / already saving
+    completeMut.mutate();
+  };
 
   // Rest day
   if (!workout) {
@@ -384,7 +399,7 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
               <motion.div key="action" className="flex gap-2 flex-1">
                 <Button
                   className="flex-1 gap-2 h-10 bg-secondary hover:bg-secondary/90 text-white font-semibold shadow-sm shadow-secondary/20"
-                  onClick={() => completeMut.mutate()}
+                  onClick={handleComplete}
                   disabled={completeMut.isPending}
                 >
                   <AnimatePresence mode="wait">
