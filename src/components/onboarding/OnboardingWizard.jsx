@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { Dumbbell, Users } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 import { setLocalRole } from '@/lib/RoleContext';
+import { saveUserRole } from '@/lib/saveUserRole';
 import AthleteSetup from './AthleteSetup';
 import CoachOnboarding from './CoachOnboarding';
 
@@ -32,14 +33,31 @@ export default function OnboardingWizard() {
   const { user, refetchUser } = useAuth();
   const [step, setStep] = useState('choose'); // 'choose' | 'athlete' | 'coach'
   const [selected, setSelected] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
 
-  const handleContinue = () => {
-    if (!selected) return;
-    setLocalRole(selected); // reactive — RoleProvider state updates via custom event
+  const handleContinue = async () => {
+    if (!selected || saving) return;
     if (!user) {
-      // Unauthenticated (local dev): role state is now updated, guard will dismiss automatically
+      // Unauthenticated (local dev): role state is updated, guard will dismiss automatically
+      setLocalRole(selected);
       return;
     }
+    // Save the role on the server FIRST. Setting only the local role makes the app
+    // treat the user as onboarded and unmounts this wizard, so a failed or skipped
+    // save left the account without a role on every other device/browser.
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await saveUserRole(selected);
+    } catch (err) {
+      console.error('Failed to save role:', err?.message);
+      setSaveError("We couldn't save your role. Check your connection and try again.");
+      setSaving(false);
+      return;
+    }
+    setSaving(false);
+    setLocalRole(selected); // reactive — RoleProvider state updates via custom event
     if (selected === 'coach') setStep('coach');
     else setStep('athlete');
   };
@@ -101,15 +119,19 @@ export default function OnboardingWizard() {
           })}
         </div>
 
+        {saveError && (
+          <p role="alert" className="mt-4 text-sm text-destructive text-center">{saveError}</p>
+        )}
+
         <motion.button
           whileTap={{ scale: 0.97 }}
           onClick={handleContinue}
-          disabled={!selected}
+          disabled={!selected || saving}
           className={`w-full mt-6 py-3.5 rounded-xl font-semibold text-sm transition-all duration-200 ${
             selected ? 'bg-primary text-primary-foreground shadow-md hover:bg-primary/90' : 'bg-muted text-muted-foreground cursor-not-allowed'
           }`}
         >
-          {'Continue →'}
+          {saving ? 'Saving…' : saveError ? 'Try again' : 'Continue →'}
         </motion.button>
       </motion.div>
     </motion.div>
