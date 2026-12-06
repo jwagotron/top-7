@@ -12,6 +12,10 @@
  * - Native HealthKit / Health Connect workouts: @capgo/capacitor-health `Workout`
  *   (workoutType, duration, totalDistance, startDate, platformId, ...).
  * - Manual .fit import: output of base44/functions/parseFitFile.
+ *
+ * NO LOCATION: only the whitelisted fields below are ever copied, so GPS coordinates,
+ * routes and raw files that a source sends are dropped here (Counsel memo: GPS is not
+ * collected at all).
  */
 
 export const PROVIDERS = ['garmin', 'google_health', 'apple_health', 'health_connect', 'fit_import', 'gpx_import', 'manual'];
