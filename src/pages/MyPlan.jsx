@@ -10,8 +10,11 @@ import WeeklySchedule from '@/components/myplan/WeeklySchedule';
 import PlanProgress from '@/components/myplan/PlanProgress';
 import {
   ClipboardList, ChevronDown, ChevronUp,
-  CheckCircle2, Clock, MapPin, StickyNote, Loader2, ArrowLeft
+  CheckCircle2, Clock, MapPin, StickyNote, Loader2, ArrowLeft, MessageSquare
 } from 'lucide-react';
+import WorkoutComments from '@/components/workouts/WorkoutComments';
+import WorkoutFeedbackDialog from '@/components/myplan/WorkoutFeedbackDialog';
+import { beginCompletion } from '@/lib/completionGuard';
 import { format, isToday, isSameDay, addDays } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { parseDateOnly } from '@/lib/dateUtils';
@@ -50,6 +53,8 @@ export default function MyPlan() {
   const [completingId, setCompletingId] = useState(null);
   const [notesMap, setNotesMap] = useState({});
   const [showNotesFor, setShowNotesFor] = useState(null);
+  const [feedbackFor, setFeedbackFor] = useState(null); // workout awaiting the post-completion check-in
+  const [commentsFor, setCommentsFor] = useState(null); // workout id whose comment thread is open
 
   const { activePlan, plannedWorkouts, isLoading: plansLoading, athleteEmail } = useAssignedPlan();
   const { completions, completeMut: sharedCompleteMut } = useCompletions(athleteEmail);
@@ -400,6 +405,19 @@ export default function MyPlan() {
                         </div>
 
                         <div className="shrink-0 flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setCommentsFor(commentsFor === w.id ? null : w.id)}
+                            aria-label={`Comments for ${w.title}`}
+                            aria-expanded={commentsFor === w.id}
+                            title="Comments with your coach"
+                            className={cn(
+                              "p-1.5 rounded-lg transition-colors",
+                              commentsFor === w.id ? "bg-muted text-foreground" : "hover:bg-muted text-muted-foreground"
+                            )}
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                          </button>
                           <AnimatePresence mode="wait">
                             {done ? (
                               <motion.span
@@ -424,8 +442,13 @@ export default function MyPlan() {
                                 </button>
                                 <button
                                   onClick={() => {
+                                    // Synchronous guard: a double tap fires before the button disables.
+                                    if (!beginCompletion(w.id)) return;
                                     setCompletingId(w.id);
-                                    completeMut.mutate({ workout: w, notes: notesMap[w.id] });
+                                    completeMut.mutate(
+                                      { workout: w, notes: notesMap[w.id] },
+                                      { onSuccess: () => setFeedbackFor(w) },
+                                    );
                                   }}
                                   disabled={completeMut.isPending}
                                   className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-secondary/10 hover:bg-secondary/20 text-secondary text-[11px] font-semibold transition-colors"
@@ -440,6 +463,11 @@ export default function MyPlan() {
                           </AnimatePresence>
                         </div>
                       </div>
+                      {commentsFor === w.id && (
+                        <div className="mt-3 pl-12">
+                          <WorkoutComments workoutId={w.id} role="athlete" defaultExpanded />
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -448,6 +476,13 @@ export default function MyPlan() {
           </div>
         )}
       </div>
+
+      <WorkoutFeedbackDialog
+        open={!!feedbackFor}
+        onOpenChange={(open) => { if (!open) setFeedbackFor(null); }}
+        workout={feedbackFor}
+        athleteEmail={athleteEmail}
+      />
     </div>
   );
 }
