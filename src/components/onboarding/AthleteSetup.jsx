@@ -12,7 +12,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { toast } from 'sonner';
 
 export default function AthleteSetup({ userType = 'athlete' }) {
-  const { user, refetchUser } = useAuth();
+  // No refetchUser here: refreshing the auth user remounts this screen and reset it
+  // to step 1. Finishing does a full page load, which picks up the saved profile.
+  const { user } = useAuth();
   const [saving, setSaving] = useState(false);
   const [step, setStep] = useState('profile');
   const [teamCode, setTeamCode] = useState('');
@@ -39,7 +41,6 @@ export default function AthleteSetup({ userType = 'athlete' }) {
         user_type: userType,
       });
       setLocalRole(userType);
-      await refetchUser();
       setStep('team');
     } catch (err) {
       console.error('Failed to update profile:', err);
@@ -62,7 +63,6 @@ export default function AthleteSetup({ userType = 'athlete' }) {
     try {
       const response = await base44.functions.invoke('joinTeam', { invite_code: code });
       setJoinResult(response.data);
-      await refetchUser();
     } catch (err) {
       const msg = err.response?.data?.error || err.message || 'Unable to join team';
       if (msg.toLowerCase().includes('pending') || msg.toLowerCase().includes('already')) {
