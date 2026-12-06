@@ -9,10 +9,10 @@ import { useAuth } from '@/lib/AuthContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { resolveCommentParticipants } from '@/lib/commentParticipants';
 
-export default function WorkoutComments({ workoutId, role = 'athlete' }) {
+export default function WorkoutComments({ workoutId, role = 'athlete', defaultExpanded = false }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [commentText, setCommentText] = useState('');
 
   // Fetch comments
