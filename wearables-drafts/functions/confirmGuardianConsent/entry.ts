@@ -1,36 +1,43 @@
 // @ts-nocheck
-// DRAFT — NOT DEPLOYED. Public endpoint (the guardian has no Top 7 account).
+// DRAFT — NOT DEPLOYED. PUBLIC (no login). Token is single use; only its SHA-256 is stored.
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
-import { hashToken, applyConfirmation, declineRecord } from '../../shared/wearables/consent.js';
+import { buildLedgerEntry, hashToken, verifyGuardianToken, NOTICE_VERSION } from '../../shared/wearables/consent.js';
+import { noticeHash } from '../../shared/wearables/consentText.js';
+import { capSharingToCollection, normalizeCategories, CATEGORY_KEYS } from '../../shared/wearables/sharing.js';
+import { requestMeta } from '../../shared/wearablesServer.ts';
 
 /**
- * Body: { token, guardian_typed_name, decision: 'approve'|'decline' }
- * Looks the record up by SHA-256(token); the token itself is never stored.
- * Rate-limit by IP at activation (not available in this draft).
+ * Body: { token, decision: 'approve'|'decline', guardian_typed_name, collect, share,
+ *         collect_notice_hash, share_notice_hash }
+ * Writes SEPARATE guardian ledger entries for collect and share. Share is capped to collect.
  */
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
-    const { token, guardian_typed_name, decision } = await req.json();
-    if (!token || typeof token !== 'string' || token.length < 40) {
-      return Response.json({ error: 'This link is not valid.' }, { status: 400 });
-    }
+    const b = await req.json();
     const svc = base44.asServiceRole.entities;
-    const hash = await hashToken(token);
-    const [record] = await svc.ConsentRecord.filter({ token_hash: hash }, '-requested_at', 1);
-    if (!record) return Response.json({ error: 'This link is not valid or was already used.' }, { status: 404 });
+    if (!b.token || typeof b.token !== 'string') return Response.json({ error: 'This link is not valid.' }, { status: 400 });
+    const rec = (await svc.GuardianRequest.filter({ token_hash: await hashToken(b.token) }, '-requested_at', 1))[0];
+    const typedName = b.decision === 'decline' ? 'declined' : b.guardian_typed_name;
+    const v = await verifyGuardianToken(rec, b.token, { typedName });
+    if (!v.ok) return Response.json({ error: v.error === 'expired' ? 'This link expired.' : v.error === 'signature_required' ? 'Type your full name to sign.' : 'This link is not valid.' }, { status: 400 });
 
-    const result = decision === 'decline'
-      ? await declineRecord(record, token)
-      : await applyConfirmation(record, token, { guardianTypedName: guardian_typed_name });
-    if (!result.ok) {
-      const msg = { expired: 'This link expired. Ask your athlete to send a new request.', signature_required: 'Type your full name to approve.' }[result.error]
-        || 'This link is not valid or was already used.';
-      return Response.json({ error: msg }, { status: 400 });
+    const [hc, hs] = await Promise.all([noticeHash('collect', 'guardian'), noticeHash('share', 'guardian')]);
+    if (b.decision !== 'decline' && (b.collect_notice_hash !== hc || b.share_notice_hash !== hs)) {
+      return Response.json({ error: 'The notice changed. Reload the page and review it again.' }, { status: 409 });
     }
-    const { id: _id, ...updates } = result.record;
-    await svc.ConsentRecord.update(record.id, updates);
-    return Response.json({ status: result.record.status });
+    const meta = requestMeta(req);
+    const gv = { method: 'email_link_typed_signature', guardian_email: rec.guardian_email, guardian_name: rec.guardian_name, signature_name: String(typedName).trim(), request_id: rec.id };
+    const base = { athleteUserId: rec.athlete_user_id, athleteEmail: rec.athlete_email, actorRole: 'guardian', actorEmail: rec.guardian_email, guardianVerification: gv, noticeVersion: NOTICE_VERSION, ...meta };
+    const collect = normalizeCategories(b.collect);
+    const share = capSharingToCollection(normalizeCategories(b.share), collect);
+    const any = (c) => CATEGORY_KEYS.some((k) => c[k]);
+    const approve = b.decision === 'approve' && any(collect);
+
+    await svc.ConsentLedger.create(buildLedgerEntry({ ...base, kind: 'collect', action: approve ? 'grant' : 'decline', categories: collect, noticeHash: hc }));
+    await svc.ConsentLedger.create(buildLedgerEntry({ ...base, kind: 'share', action: approve && any(share) ? 'grant' : 'decline', categories: share, noticeHash: hs }));
+    await svc.GuardianRequest.update(rec.id, approve ? v.completed : { ...v.completed, status: 'declined' });
+    return Response.json({ status: approve ? 'completed' : 'declined' });
   } catch (error) {
     console.error('[confirmGuardianConsent] error:', error.message);
     return Response.json({ error: 'Something went wrong.' }, { status: 500 });
