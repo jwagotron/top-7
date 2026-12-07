@@ -143,11 +143,11 @@ export default function TeamsSection() {
                 </div>
                 <div className="flex items-center gap-3 p-3 rounded-lg bg-muted/30 border border-border">
                   <div className="w-10 h-10 rounded-full bg-primary/15 flex items-center justify-center text-sm font-bold text-primary shrink-0">
-                    {(coachInfo?.full_name || user.coach_email)[0].toUpperCase()}
+                    {(coachInfo?.display_name || coachInfo?.full_name || user.coach_email)[0].toUpperCase()}
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="font-medium text-foreground">
-                      {coachInfo?.full_name || 'Coach'}
+                      {coachInfo?.display_name || coachInfo?.full_name || 'Coach'}
                     </p>
                     <p className="text-xs text-muted-foreground truncate flex items-center gap-1">
                       <Mail className="w-3 h-3 shrink-0" />

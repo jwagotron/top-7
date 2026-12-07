@@ -10,6 +10,7 @@ import { resolveCommentParticipants } from '@/lib/commentParticipants';
 import CompletionFeedbackPrompt from '@/components/workouts/CompletionFeedbackPrompt';
 import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
+import { displayName } from '@/lib/displayName';
 
 const RUN_TYPE_COLORS = {
   easy: 'bg-secondary/10 text-secondary border-secondary/20',
@@ -101,7 +102,7 @@ export default function PlannedWorkoutCard({
         await base44.entities.WorkoutComment.create({
           workout_id: planned.id,
           user_email: user.email,
-          user_name: user.full_name || user.email,
+          user_name: displayName(user),
           role: 'athlete',
           content: feedback,
           ...participants,

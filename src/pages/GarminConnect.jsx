@@ -17,6 +17,7 @@ import { buildLedgerEntry, canConnectWearable, effectiveConsent, NOTICE_VERSION 
 import { noticeHash } from '@/lib/wearables/consentText';
 import { getMyWearableStatus, recordConsent } from '@/lib/wearables/api';
 import { WEARABLES_BACKEND_ENABLED } from '@/lib/wearables/config';
+import { displayName } from '@/lib/displayName';
 
 const SOURCES = ['garmin', 'google_health', 'apple_health', 'health_connect'];
 
@@ -145,7 +146,7 @@ export default function GarminConnect() {
                 onSubmit={(cats) => consent('collect', cats)} onDecline={() => setSkipped((s) => ({ ...s, collect: true }))} />
             )}
             {minor && myCollectDone && (
-              <GuardianConsentCard step={3} athleteEmail={user?.email} athleteName={user?.full_name}
+              <GuardianConsentCard step={3} athleteEmail={user?.email} athleteName={displayName(user)}
                 status={collect?.parties?.guardian === 'granted' ? 'completed' : guardianStatus} onStatusChange={setGuardianStatus} />
             )}
             {eligible && myCollectDone && myCollected && !myShareDone && !skipped.share && (

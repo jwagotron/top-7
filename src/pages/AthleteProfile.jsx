@@ -26,6 +26,7 @@ import { useAuth } from '@/lib/AuthContext';
 import { cn } from '@/lib/utils';
 import { useUnits } from '@/hooks/useUnits';
 import { APP_NAME } from '@/lib/branding';
+import { displayName } from '@/lib/displayName';
 
 const priorityColors = {
   A: 'bg-destructive/10 text-destructive border-destructive/20',
@@ -220,7 +221,7 @@ export default function AthleteProfile() {
   const sendMut = useMutation({
     mutationFn: (body) => base44.entities.CoachMessage.create({
       sender_email: user?.email,
-      sender_name: user?.full_name || user?.email,
+      sender_name: displayName(user),
       recipient_email: athleteEmail,
       subject: 'Coach Note',
       body,

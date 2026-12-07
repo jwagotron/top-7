@@ -8,6 +8,7 @@ import { format } from 'date-fns';
 import { useAuth } from '@/lib/AuthContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { resolveCommentParticipants } from '@/lib/commentParticipants';
+import { displayName } from '@/lib/displayName';
 
 export default function WorkoutComments({ workoutId, role = 'athlete', defaultExpanded = false }) {
   const { user } = useAuth();
@@ -41,7 +42,7 @@ export default function WorkoutComments({ workoutId, role = 'athlete', defaultEx
       return base44.entities.WorkoutComment.create({
         workout_id: workoutId,
         user_email: user.email,
-        user_name: user.full_name || user.email,
+        user_name: displayName(user),
         role: role,
         content: content,
         ...participants,

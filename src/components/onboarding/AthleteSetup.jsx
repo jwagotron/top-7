@@ -22,7 +22,7 @@ export default function AthleteSetup({ userType = 'athlete' }) {
   const [joinResult, setJoinResult] = useState(null);
   const [joinError, setJoinError] = useState('');
   const [form, setForm] = useState({
-    display_name: user?.full_name || '',
+    display_name: user?.display_name || user?.full_name || '',
     unit_preference: user?.unit_preference || 'mi',
   });
 
@@ -36,7 +36,7 @@ export default function AthleteSetup({ userType = 'athlete' }) {
     setSaving(true);
     try {
       await base44.auth.updateMe({
-        full_name: form.display_name,
+        display_name: form.display_name.trim(),
         unit_preference: form.unit_preference,
         user_type: userType,
       });

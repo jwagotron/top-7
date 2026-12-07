@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
+import { displayName } from '@/lib/displayName';
 
 export default function CoachNoteForm({ athleteEmail, onClose }) {
   const { user } = useAuth();
@@ -15,7 +16,7 @@ export default function CoachNoteForm({ athleteEmail, onClose }) {
   const mut = useMutation({
     mutationFn: () => base44.entities.CoachMessage.create({
       sender_email: user?.email,
-      sender_name: user?.full_name || user?.email,
+      sender_name: displayName(user),
       recipient_email: athleteEmail,
       subject: 'Coach Note',
       body: note,

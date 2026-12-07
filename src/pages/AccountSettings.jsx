@@ -19,6 +19,7 @@ import { useRole } from '@/lib/RoleContext';
 import TeamSettingsCard from '@/components/settings/TeamSettingsCard';
 import PoliciesCard from '@/components/settings/PoliciesCard';
 import { toast } from 'sonner';
+import { displayName } from '@/lib/displayName';
 
 export default function AccountSettings() {
   const { user } = useAuth();
@@ -29,13 +30,13 @@ export default function AccountSettings() {
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [form, setForm] = useState({
-    full_name: user?.full_name || '',
+    display_name: user?.display_name || user?.full_name || '',
   });
 
   const handleSave = async () => {
     setSaving(true);
     try {
-      await base44.auth.updateMe(form);
+      await base44.auth.updateMe({ display_name: form.display_name.trim() });
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (error) {
@@ -58,16 +59,16 @@ export default function AccountSettings() {
           <CardContent className="space-y-5">
             <div className="flex items-center gap-4">
               <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center text-2xl font-bold text-primary">
-                {(user?.full_name || user?.email || '?')[0].toUpperCase()}
+                {(displayName(user) || '?')[0].toUpperCase()}
               </div>
               <div>
-                <p className="font-semibold">{user?.full_name || 'No name set'}</p>
+                <p className="font-semibold">{displayName(user) || 'No name set'}</p>
                 <p className="text-sm text-muted-foreground">{user?.email}</p>
               </div>
             </div>
             <div className="space-y-1.5">
               <Label>Display Name</Label>
-              <Input value={form.full_name} onChange={e => setForm(p => ({ ...p, full_name: e.target.value }))} placeholder="Your name" />
+              <Input value={form.display_name} maxLength={80} onChange={e => setForm(p => ({ ...p, display_name: e.target.value }))} placeholder="Your name" />
             </div>
             <Button size="lg" className="font-semibold px-8 shadow-sm" onClick={handleSave} disabled={saving}>
               {saving ? 'Saving…' : saved ? '✓ Saved' : 'Save Changes'}

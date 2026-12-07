@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { format } from 'date-fns';
 import { Activity, Wifi, AlertCircle, Clock, RefreshCw, Shield, Pencil, Plus, Check, X } from 'lucide-react';
+import { displayName } from '@/lib/displayName';
 
 
 const statusDot = { success: 'bg-secondary', failed: 'bg-destructive', pending: 'bg-accent', duplicate: 'bg-muted-foreground' };
@@ -168,10 +169,10 @@ export default function AdminPanel() {
                 <CardContent className="p-3 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-xs font-bold text-primary shrink-0">
-                      {(u.full_name || u.email || '?')[0].toUpperCase()}
+                      {(displayName(u) || '?')[0].toUpperCase()}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium truncate">{u.full_name || u.email}</p>
+                      <p className="text-sm font-medium truncate">{displayName(u)}</p>
                       <p className="text-xs text-muted-foreground truncate">{u.email}</p>
                     </div>
                   </div>
@@ -181,7 +182,7 @@ export default function AdminPanel() {
                       value={u.user_type || 'none'}
                       onValueChange={value => handleChangeUserType(u.id, value === 'none' ? '' : value)}
                     >
-                      <SelectTrigger className="w-32 text-xs" aria-label={`User type for ${u.full_name || u.email}`}>
+                      <SelectTrigger className="w-32 text-xs" aria-label={`User type for ${displayName(u)}`}>
                         <SelectValue placeholder="No type" />
                       </SelectTrigger>
                       <SelectContent>

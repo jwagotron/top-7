@@ -14,6 +14,7 @@ import {
 import { useAthleteStats } from '@/hooks/useAthleteStats';
 import { useUnits } from '@/hooks/useUnits';
 import { parseDateOnly } from '@/lib/dateUtils';
+import { displayName } from '@/lib/displayName';
 
 function Avatar({ name, size = 'lg' }) {
   const initials = (name || '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
@@ -404,9 +405,9 @@ export default function UserProfile() {
         {/* Profile header — always visible */}
         <Card>
           <CardContent className="p-6 flex items-center gap-5">
-            <Avatar name={user?.full_name || user?.email} size="lg" />
+            <Avatar name={displayName(user)} size="lg" />
             <div className="min-w-0 flex-1">
-              <h2 className="text-xl font-bold truncate">{user?.full_name || user?.email || 'Unknown User'}</h2>
+              <h2 className="text-xl font-bold truncate">{displayName(user) || 'Unknown User'}</h2>
               <div className="flex items-center gap-1.5 mt-1 text-muted-foreground text-sm">
                 <Mail className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{user?.email || '—'}</span>
