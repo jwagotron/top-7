@@ -1,0 +1,107 @@
+{
+  "name": "SyncEvent",
+  "type": "object",
+  "properties": {
+    "user_email": {
+      "type": "string"
+    },
+    "provider": {
+      "type": "string",
+      "enum": [
+        "garmin",
+        "google_health",
+        "apple_health",
+        "health_connect",
+        "fit_import",
+        "manual"
+      ]
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "activity_import",
+        "daily_import",
+        "workout_publish",
+        "oauth_connect",
+        "oauth_disconnect",
+        "webhook_received",
+        "deregistration",
+        "consent_changed",
+        "sharing_changed",
+        "backfill"
+      ]
+    },
+    "external_id": {
+      "type": "string"
+    },
+    "received_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "processed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "processing_status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "success",
+        "failed",
+        "duplicate",
+        "skipped_no_consent"
+      ],
+      "enumColors": [
+        "yellow",
+        "green",
+        "red",
+        "gray",
+        "purple"
+      ]
+    },
+    "attempts": {
+      "type": "number",
+      "default": 0
+    },
+    "error_message": {
+      "type": "string"
+    },
+    "payload_summary": {
+      "type": "string",
+      "description": "Short, non-sensitive summary; never tokens, never health values or location"
+    }
+  },
+  "required": [
+    "provider",
+    "event_type"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "data.user_email": "{{user.email}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}
