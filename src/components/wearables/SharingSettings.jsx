@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { describeCategories } from '@/lib/wearables/sharing';
+import { describeSharing } from '@/lib/wearables/sharing';
 import { withdrawConsent } from '@/lib/wearables/api';
 
 /**
@@ -13,8 +13,9 @@ import { withdrawConsent } from '@/lib/wearables/api';
 export default function SharingSettings({ step, collect, share, needs = {}, onWithdrawn }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
-  const c = describeCategories(collect);
-  const s = describeCategories(share);
+  // describeSharing returns {shared, notShared}. (describeCategories returns {on, off}.)
+  const c = describeSharing(collect);
+  const s = describeSharing(share);
 
   const withdraw = async (kind, deleteData = false) => {
     setBusy(true);
