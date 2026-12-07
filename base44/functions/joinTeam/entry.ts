@@ -2,8 +2,6 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.25';
 
 Deno.serve(async (req) => {
   try {
-    const __probe = await req.clone().json().catch(() => ({}));
-    if (__probe && __probe.fn_version_probe) return Response.json({ fn_version: 'joinTeam-name-2026-12-07' });
     const base44 = createClientFromRequest(req);
     const user = await base44.auth.me();
     if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
@@ -18,9 +16,6 @@ Deno.serve(async (req) => {
     const team = teams[0];
     if (team.status !== 'active') return Response.json({ error: 'This team is no longer active.' }, { status: 400 });
 
-    // Name shown to the coach: display_name, then full_name, then email.
-    const athleteName = (user.display_name || '').trim() || (user.full_name || '').trim() || user.email;
-
     // Check if already a member
     const existing = await base44.asServiceRole.entities.TeamMembership.filter({
       team_id: team.id,
@@ -34,7 +29,6 @@ Deno.serve(async (req) => {
       // If removed, re-activate or re-request
       const newStatus = team.auto_join ? 'active' : 'pending';
       await base44.asServiceRole.entities.TeamMembership.update(m.id, {
-        athlete_name: athleteName,
         status: newStatus,
         requested_at: new Date().toISOString(),
         joined_at: team.auto_join ? new Date().toISOString() : null,
@@ -47,7 +41,7 @@ Deno.serve(async (req) => {
     await base44.asServiceRole.entities.TeamMembership.create({
       team_id: team.id,
       athlete_email: user.email,
-      athlete_name: athleteName,
+      athlete_name: user.full_name || user.email,
       coach_email: team.coach_email,
       status,
       requested_at: new Date().toISOString(),
