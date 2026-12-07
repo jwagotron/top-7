@@ -2,6 +2,8 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.25';
 
 Deno.serve(async (req) => {
   try {
+    const __probe = await req.clone().json().catch(() => ({}));
+    if (__probe && __probe.fn_version_probe) return Response.json({ fn_version: 'joinTeam-name-2026-12-07' });
     const base44 = createClientFromRequest(req);
     const user = await base44.auth.me();
     if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
