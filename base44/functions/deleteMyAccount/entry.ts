@@ -8,12 +8,15 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
  * created by a coach on an athlete's behalf and cannot be deleted by the athlete
  * directly under normal RLS.
  */
+const FN_VERSION = 'del-v2-2026-12-06';
+
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
-    const user = await base44.auth.me();
+    let user = null;
+    try { user = await base44.auth.me(); } catch (_e) { user = null; }
     if (!user?.id || !user?.email) {
-      return Response.json({ error: 'Unauthorized' }, { status: 401 });
+      return Response.json({ error: 'Unauthorized', fn_version: FN_VERSION }, { status: 401 });
     }
 
     const service = base44.asServiceRole.entities;
@@ -69,6 +72,28 @@ Deno.serve(async (req) => {
     await deleteRecords('WorkoutComment', { user_email: email });
     await deleteRecords('WorkoutCompletion', { athlete_email: email });
 
+    // Wearable / consent-program data (admin-only entities, so service role is required).
+    // Device tokens, synced events and daily health metrics are deleted outright.
+    await deleteRecords('DeviceCredential', { user_email: email });
+    await deleteRecords('SyncEvent', { user_email: email });
+    await deleteRecords('DailyMetric', { user_email: email });
+    // Guardian verification requests (token hashes, signature names) for this athlete.
+    await deleteRecords('GuardianRequest', { athlete_email: email });
+
+    // ConsentLedger is proof of consent/withdrawal and is retained (about 3 years) per the
+    // retention rules, but the device/IP details are removed on account deletion. Rows are
+    // updated, never deleted. DataDeletionRequest rows are also kept as the audit trail.
+    const ledgerRows = await service.ConsentLedger.filter({ athlete_email: email });
+    let ledgerScrubbed = 0;
+    for (const row of ledgerRows || []) {
+      if (!row?.id) continue;
+      if (row.ip || row.user_agent) {
+        await service.ConsentLedger.update(row.id, { ip: '', user_agent: '' });
+        ledgerScrubbed += 1;
+      }
+    }
+    if (ledgerScrubbed) deleted.ConsentLedger_ip_ua_scrubbed = ledgerScrubbed;
+
     // Records where the user can appear on either side of a relationship/message.
     await deleteRecords('AthleteInvitation', { athlete_email: email });
     await deleteRecords('AthleteInvitation', { coach_email: email });
@@ -100,6 +125,7 @@ Deno.serve(async (req) => {
       success: true,
       message: 'Your Top 7 account and associated app data were deleted.',
       deleted,
+      fn_version: FN_VERSION,
     });
   } catch (error) {
     console.error('[deleteMyAccount] deletion failed:', error);
