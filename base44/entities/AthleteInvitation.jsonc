@@ -4,15 +4,57 @@
   "properties": {
     "coach_email": {
       "type": "string",
-      "description": "Email of the coach sending the invitation"
+      "description": "Email of the coach sending the invitation",
+      "rls": {
+        "update": {
+          "$or": [
+            {
+              "data.coach_email": "{{user.email}}"
+            },
+            {
+              "user_condition": {
+                "role": "admin"
+              }
+            }
+          ]
+        }
+      }
     },
     "athlete_email": {
       "type": "string",
-      "description": "Email of the athlete being invited"
+      "description": "Email of the athlete being invited",
+      "rls": {
+        "update": {
+          "$or": [
+            {
+              "data.coach_email": "{{user.email}}"
+            },
+            {
+              "user_condition": {
+                "role": "admin"
+              }
+            }
+          ]
+        }
+      }
     },
     "athlete_name": {
       "type": "string",
-      "description": "Name of the invited athlete"
+      "description": "Name of the invited athlete",
+      "rls": {
+        "update": {
+          "$or": [
+            {
+              "data.coach_email": "{{user.email}}"
+            },
+            {
+              "user_condition": {
+                "role": "admin"
+              }
+            }
+          ]
+        }
+      }
     },
     "status": {
       "type": "string",
@@ -28,7 +70,21 @@
     "invited_at": {
       "type": "string",
       "format": "date-time",
-      "description": "When the invitation was sent"
+      "description": "When the invitation was sent",
+      "rls": {
+        "update": {
+          "$or": [
+            {
+              "data.coach_email": "{{user.email}}"
+            },
+            {
+              "user_condition": {
+                "role": "admin"
+              }
+            }
+          ]
+        }
+      }
     },
     "accepted_at": {
       "type": "string",
