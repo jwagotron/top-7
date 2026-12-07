@@ -1,0 +1,92 @@
+{
+  "name": "DailyMetric",
+  "type": "object",
+  "properties": {
+    "user_email": {
+      "type": "string"
+    },
+    "date": {
+      "type": "string",
+      "format": "date",
+      "description": "Athlete's local calendar date"
+    },
+    "provider": {
+      "type": "string",
+      "enum": [
+        "garmin",
+        "google_health",
+        "apple_health",
+        "health_connect",
+        "manual"
+      ]
+    },
+    "external_id": {
+      "type": "string"
+    },
+    "sleep_seconds": {
+      "type": "number"
+    },
+    "sleep_score": {
+      "type": "number"
+    },
+    "resting_hr": {
+      "type": "number"
+    },
+    "hrv_ms": {
+      "type": "number"
+    },
+    "readiness_score": {
+      "type": "number"
+    },
+    "stress_score": {
+      "type": "number"
+    },
+    "body_battery": {
+      "type": "number"
+    },
+    "steps": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "user_email",
+    "date",
+    "provider"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "data.user_email": "{{user.email}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "$or": [
+        {
+          "data.user_email": "{{user.email}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    }
+  }
+}
