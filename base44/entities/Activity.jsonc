@@ -4,7 +4,7 @@
   "properties": {
     "user_email": {
       "type": "string",
-      "description": "Athlete email"
+      "description": "Athlete email (lowercase)"
     },
     "title": {
       "type": "string"
@@ -23,7 +23,17 @@
       "type": "string",
       "format": "date-time"
     },
+    "utc_offset_sec": {
+      "type": "number"
+    },
+    "start_time_approximate": {
+      "type": "boolean",
+      "default": false
+    },
     "elapsed_sec": {
+      "type": "number"
+    },
+    "moving_sec": {
       "type": "number"
     },
     "distance_m": {
@@ -47,13 +57,47 @@
     "elevation_gain_m": {
       "type": "number"
     },
-    "garmin_activity_id": {
+    "splits": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "hr_zones": {
+      "type": "object",
+      "description": "{light_sec, moderate_sec, vigorous_sec, peak_sec}"
+    },
+    "device_name": {
       "type": "string"
+    },
+    "provider": {
+      "type": "string",
+      "enum": [
+        "garmin",
+        "google_health",
+        "apple_health",
+        "health_connect",
+        "fit_import",
+        "gpx_import",
+        "manual"
+      ]
+    },
+    "external_id": {
+      "type": "string",
+      "description": "Provider id; dedupe key with provider"
+    },
+    "garmin_activity_id": {
+      "type": "string",
+      "description": "Legacy; kept for compatibility"
     },
     "source": {
       "type": "string",
       "enum": [
         "garmin",
+        "google_health",
+        "apple_health",
+        "health_connect",
+        "fit_import",
         "gpx_import",
         "manual"
       ],
@@ -69,14 +113,29 @@
       ],
       "default": "imported"
     },
+    "duplicate_of": {
+      "type": "string",
+      "description": "external_id of the primary activity this duplicates"
+    },
+    "duplicate_of_provider": {
+      "type": "string"
+    },
     "linked_workout_id": {
       "type": "string"
     },
-    "fit_file_url": {
+    "linked_planned_workout_id": {
       "type": "string"
     },
-    "raw_payload": {
+    "team_id": {
       "type": "string"
+    },
+    "fit_file_url": {
+      "type": "string",
+      "description": "LEGACY live field, kept so nothing breaks. Wearables ingestion never writes it (files can contain GPS)."
+    },
+    "raw_payload": {
+      "type": "string",
+      "description": "LEGACY live field, kept so nothing breaks. Wearables ingestion never writes it (no raw/GPS storage)."
     }
   },
   "required": [
@@ -86,16 +145,9 @@
   ],
   "rls": {
     "create": {
-      "$or": [
-        {
-          "data.user_email": "{{user.email}}"
-        },
-        {
-          "user_condition": {
-            "role": "admin"
-          }
-        }
-      ]
+      "user_condition": {
+        "role": "admin"
+      }
     },
     "read": {
       "$or": [
@@ -110,16 +162,9 @@
       ]
     },
     "update": {
-      "$or": [
-        {
-          "data.user_email": "{{user.email}}"
-        },
-        {
-          "user_condition": {
-            "role": "admin"
-          }
-        }
-      ]
+      "user_condition": {
+        "role": "admin"
+      }
     },
     "delete": {
       "$or": [
