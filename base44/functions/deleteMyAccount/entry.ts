@@ -130,7 +130,7 @@ Deno.serve(async (req) => {
   } catch (error) {
     console.error('[deleteMyAccount] deletion failed:', error);
     return Response.json(
-      { error: 'Account deletion could not be completed. No further deletion should be attempted until this error is resolved.' },
+      { error: 'Account deletion could not be completed. No further deletion should be attempted until this error is resolved.', fn_version: FN_VERSION },
       { status: 500 },
     );
   }
