@@ -75,6 +75,11 @@
           }
         }
       }
+    },
+    "display_name": {
+      "type": "string",
+      "maxLength": 80,
+      "description": "Name the user chooses to show in the app. Falls back to full_name, then email."
     }
   },
   "required": [
