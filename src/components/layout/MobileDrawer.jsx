@@ -9,6 +9,7 @@ import { useDrawer } from '@/lib/DrawerContext';
 import { base44 } from '@/api/base44Client';
 import { useRole } from '@/lib/RoleContext';
 import { NAV_ITEMS } from '@/lib/roleConfig';
+import { displayName } from '@/lib/displayName';
 
 function DrawerLink({ path, label, icon: Icon, onClick }) {
   const location = useLocation();
@@ -111,11 +112,11 @@ export default function MobileDrawer() {
               className="group flex items-center gap-3.5 mx-0 mt-4 mb-1 px-3 py-3.5 rounded-2xl bg-sidebar-accent/40 hover:bg-sidebar-accent transition-all duration-200 active:scale-[0.98]"
             >
               <div className="w-11 h-11 rounded-full bg-gradient-to-br from-sidebar-primary/60 to-sidebar-primary flex items-center justify-center shrink-0 text-white font-bold text-sm shadow-md">
-                {getInitials(user.full_name)}
+                {getInitials(displayName(user))}
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-semibold text-sidebar-foreground truncate leading-tight">
-                  {user.full_name || 'User'}
+                  {displayName(user) || 'User'}
                 </p>
                 <p className="text-xs text-sidebar-foreground/45 truncate mt-0.5">{user.email}</p>
               </div>

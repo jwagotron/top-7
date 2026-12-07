@@ -83,8 +83,13 @@ export const AuthProvider = ({ children }) => {
           return currentUser;
         } catch (error) {
           if (!current()) return null;
-          if (getSessionToken() !== token) return checkAppState();
           const status = getAuthStatus(error);
+          // The Base44 SDK removes the stored token on ANY 401 from me(). That is the SDK
+          // acting, not a newer login, so restore it. Top 7 decides below whether to retry
+          // (fresh return) or to reject and clear it. A different non-empty token still
+          // means a newer login and wins.
+          if (status === 401 && getSessionToken() === null) saveSessionToken(token);
+          if (getSessionToken() !== token) return checkAppState();
           const data = error?.data || error?.response?.data || {};
           const notRegistered = status === 403 && (data?.extra_data?.reason || data?.reason) === 'user_not_registered';
           const retryable = !status || status >= 500 || (freshReturn && status === 401);

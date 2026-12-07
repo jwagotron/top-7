@@ -12,6 +12,7 @@ import { startGoogleLogin } from "@/lib/googleLogin";
 import { recordAuthPhase } from "@/lib/authSession";
 import { describePasswordLoginError, PASSWORD_LOGIN_BUILD } from "@/lib/passwordLoginErrors";
 import SignInDiagnostics from "@/components/SignInDiagnostics";
+import { continueMfa } from "@/lib/authMfa";
 
 export default function Login() {
   const [email, setEmail] = useState(() => {
@@ -58,6 +59,12 @@ export default function Login() {
       // Whitespace around an autofilled email is not part of its identity.
       // Never trim or otherwise modify the password.
       const result = await base44.auth.loginViaEmailPassword(email.trim(), password);
+      // If two-factor sign-in is required, continue on the MFA step (/mfa) instead of
+      // treating the response as a failed login with no token.
+      if (!result?.access_token && result?.mfa_session_token) {
+        await continueMfa(result, '/');
+        return;
+      }
       await acceptLoginSession(result?.access_token);
       navigate("/", { replace:true });
     } catch (err) {

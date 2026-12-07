@@ -15,6 +15,7 @@ import { useRole } from '@/lib/RoleContext';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { APP_NAME } from '@/lib/branding';
 import { toast } from 'sonner';
+import { displayName } from '@/lib/displayName';
 
 export default function Messages() {
   const [showCompose, setShowCompose] = useState(false);
@@ -211,7 +212,7 @@ export default function Messages() {
                   <QuickReply
                     toEmail={selected.sender_email}
                     subject={`Re: ${selected.subject || ''}`}
-                    onSend={(d) => createMut.mutateAsync({ ...d, sender_email: user?.email, sender_name: user?.full_name || user?.email })}
+                    onSend={(d) => createMut.mutateAsync({ ...d, sender_email: user?.email, sender_name: displayName(user) })}
                   />
                 )}
               </div>
@@ -230,7 +231,7 @@ export default function Messages() {
       <ComposeDialog
         open={showCompose}
         onClose={() => setShowCompose(false)}
-        onSend={(data) => createMut.mutateAsync({ ...data, sender_email: user?.email, sender_name: user?.full_name || user?.email })}
+        onSend={(data) => createMut.mutateAsync({ ...data, sender_email: user?.email, sender_name: displayName(user) })}
         recipientOptions={recipientOptions}
       />
     </div>

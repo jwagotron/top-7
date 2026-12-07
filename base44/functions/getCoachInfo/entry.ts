@@ -1,10 +1,12 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.25';
 
-// Returns public profile (full_name, email) for a specific coach.
+// Returns public profile (display_name, full_name, email) for a specific coach.
 // Runs asServiceRole server-side so the client never bypasses RLS.
 // Only returns the single requested coach's minimal public attributes.
 Deno.serve(async (req) => {
   try {
+    const __probe = await req.clone().json().catch(() => ({}));
+    if (__probe && __probe.fn_version_probe) return Response.json({ fn_version: 'getCoachInfo-name-2026-12-07' });
     const base44 = createClientFromRequest(req);
     const user = await base44.auth.me();
     if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
@@ -19,6 +21,7 @@ Deno.serve(async (req) => {
     return Response.json({
       coach: {
         email: coach.email,
+        display_name: (coach.display_name || '').trim() || null,
         full_name: coach.full_name || null,
       },
     });

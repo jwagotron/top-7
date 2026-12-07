@@ -1,0 +1,202 @@
+/**
+ * Consent model for wearable data (Counsel memo, Dec 6 2026):
+ *  - Two layers: COLLECT (from wearables) and SHARE (with the coach), each separate,
+ *    each listing categories, sources, purposes, recipients and how to withdraw.
+ *  - Minors 13-17: BOTH the teen and the guardian consent, separately from the Terms.
+ *    The effective consent is the intersection (the more protective choice wins).
+ *  - Adults: the athlete alone. At 18, guardian/teen consents stop counting and the
+ *    athlete must re-consent.
+ *  - A material notice change (new NOTICE_VERSION) requires re-consent.
+ *  - Every grant, decline and revocation is an append-only, versioned ledger entry.
+ *
+ * Pure functions plus Web Crypto (browser, Node 18+, Deno) so the module can be copied
+ * to base44/shared for server functions.
+ */
+import { isTestAccount, SYNTHETIC_DATA_ONLY, PILOT_STATES } from './config.js';
+import { normalizeCategories, intersectCategories, CATEGORY_KEYS } from './sharing.js';
+import { eighteenthBirthday } from './age.js';
+
+export const NOTICE_VERSION = '2026-12-06.v3'; // v3: operator named (Stratagem Holdings, LLC)
+export const KINDS = ['collect', 'share'];
+export const ROLES = ['teen', 'guardian', 'adult'];
+export const ACTIONS = ['grant', 'decline', 'revoke'];
+export const TOKEN_TTL_HOURS = 168; // 7 days
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const isValidEmail = (v) => typeof v === 'string' && EMAIL_RE.test(v.trim());
+const normEmail = (v) => String(v || '').trim().toLowerCase();
+
+function toBase64Url(bytes) {
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  const b64 = typeof btoa === 'function' ? btoa(bin) : globalThis.Buffer.from(bin, 'binary').toString('base64');
+  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** 256-bit random token (base64url). */
+export function generateToken() {
+  const bytes = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(bytes);
+  return toBase64Url(bytes);
+}
+
+/** Hex SHA-256. Used for token hashes and notice-text hashes. */
+export async function sha256Hex(text) {
+  const data = new TextEncoder().encode(String(text));
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+export const hashToken = sha256Hex;
+
+export function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// ---------------------------------------------------------------- ledger entries
+
+/**
+ * Build one append-only ConsentLedger entry. Throws on invalid input.
+ */
+export function buildLedgerEntry({
+  athleteUserId, athleteEmail, actorRole, actorEmail, kind, action, categories = {}, sources = [],
+  recipients = [], noticeVersion = NOTICE_VERSION, noticeHash, guardianVerification = null,
+  ip = null, userAgent = null, now = new Date(),
+}) {
+  if (!ROLES.includes(actorRole)) throw new Error('Invalid actor role');
+  if (!KINDS.includes(kind)) throw new Error('Invalid consent kind');
+  if (!ACTIONS.includes(action)) throw new Error('Invalid action');
+  if (!athleteEmail) throw new Error('athleteEmail required');
+  if (!noticeHash) throw new Error('noticeHash required');
+  if (actorRole === 'guardian' && !guardianVerification) throw new Error('guardianVerification required for guardian entries');
+  const cats = action === 'grant' ? normalizeCategories(categories) : normalizeCategories({});
+  if (action === 'grant' && !CATEGORY_KEYS.some((k) => cats[k])) throw new Error('A grant must include at least one category');
+  return {
+    athlete_user_id: athleteUserId || null,
+    athlete_email: normEmail(athleteEmail),
+    actor_role: actorRole,
+    actor_email: normEmail(actorEmail || (actorRole === 'guardian' ? '' : athleteEmail)),
+    kind,
+    action,
+    categories: cats,
+    sources: [...new Set(sources)].sort(),
+    recipients: [...new Set(recipients.map(normEmail))].sort(),
+    notice_version: noticeVersion,
+    notice_hash: noticeHash,
+    guardian_verification: guardianVerification,
+    ip,
+    user_agent: userAgent,
+    recorded_at: now.toISOString(),
+  };
+}
+
+function latest(entries, role, kind, sinceIso) {
+  return entries
+    .filter((e) => e && e.actor_role === role && e.kind === kind && (!sinceIso || e.recorded_at >= sinceIso))
+    .sort((a, b) => String(b.recorded_at).localeCompare(String(a.recorded_at)))[0] || null;
+}
+
+function roleCategories(entry, currentNoticeVersion) {
+  if (!entry) return { cats: normalizeCategories({}), status: 'missing' };
+  if (entry.action !== 'grant') return { cats: normalizeCategories({}), status: entry.action };
+  if (entry.notice_version !== currentNoticeVersion) return { cats: normalizeCategories({}), status: 'stale_notice' };
+  return { cats: normalizeCategories(entry.categories), status: 'granted' };
+}
+
+/**
+ * Effective consent of one kind for an athlete.
+ * @param ledger ConsentLedger entries for this athlete
+ * @param opts {kind, ageStatus, birthDate, now, currentNoticeVersion}
+ * @returns {{categories, needs: string[], parties: object}}
+ *   needs: e.g. ['teen'], ['guardian'], ['adult_reconsent_at_18'], ['teen_reconsent_notice']
+ */
+export function effectiveConsent(ledger = [], { kind, ageStatus, birthDate, now: _now = new Date(), currentNoticeVersion = NOTICE_VERSION } = {}) {
+  if (!KINDS.includes(kind)) throw new Error('Invalid consent kind');
+  const none = normalizeCategories({});
+  if (ageStatus === 'minor_needs_guardian') {
+    const teen = roleCategories(latest(ledger, 'teen', kind), currentNoticeVersion);
+    const guardian = roleCategories(latest(ledger, 'guardian', kind), currentNoticeVersion);
+    const needs = [];
+    if (teen.status !== 'granted') needs.push(teen.status === 'stale_notice' ? 'teen_reconsent_notice' : 'teen');
+    if (guardian.status !== 'granted') needs.push(guardian.status === 'stale_notice' ? 'guardian_reconsent_notice' : 'guardian');
+    return { categories: needs.length ? none : intersectCategories(teen.cats, guardian.cats), needs, parties: { teen: teen.status, guardian: guardian.status } };
+  }
+  if (ageStatus === 'adult') {
+    const b18 = eighteenthBirthday(birthDate);
+    const since = b18 ? `${b18}T00:00:00.000Z` : null;
+    const adult = roleCategories(latest(ledger, 'adult', kind, since), currentNoticeVersion);
+    const hadMinorConsent = ledger.some((e) => e.kind === kind && (e.actor_role === 'teen' || e.actor_role === 'guardian'));
+    if (adult.status === 'granted') return { categories: adult.cats, needs: [], parties: { adult: 'granted' } };
+    const need = adult.status === 'stale_notice' ? 'adult_reconsent_notice' : hadMinorConsent ? 'adult_reconsent_at_18' : 'adult';
+    return { categories: none, needs: [need], parties: { adult: adult.status } };
+  }
+  return { categories: none, needs: ['age'], parties: {} };
+}
+
+// ---------------------------------------------------------------- guardian requests
+
+export function validateGuardianRequest({ athleteEmail, guardianEmail, guardianName }) {
+  if (!isValidEmail(guardianEmail)) return { ok: false, error: 'Enter a valid parent or guardian email.' };
+  if (normEmail(guardianEmail) === normEmail(athleteEmail)) return { ok: false, error: "The guardian email can't be the athlete's own email." };
+  if (!guardianName || String(guardianName).trim().length < 2) return { ok: false, error: "Enter the parent or guardian's name." };
+  return { ok: true, error: null };
+}
+
+/** Pending GuardianRequest + raw token (emailed, never stored). */
+export async function buildGuardianRequest({ athleteEmail, athleteUserId, guardianEmail, guardianName, teamId = null, now = new Date() }) {
+  const check = validateGuardianRequest({ athleteEmail, guardianEmail, guardianName });
+  if (!check.ok) throw new Error(check.error);
+  const token = generateToken();
+  return {
+    token,
+    record: {
+      athlete_email: normEmail(athleteEmail),
+      athlete_user_id: athleteUserId || null,
+      guardian_email: normEmail(guardianEmail),
+      guardian_name: String(guardianName).trim(),
+      team_id: teamId,
+      status: 'pending',
+      token_hash: await sha256Hex(token),
+      requested_at: now.toISOString(),
+      token_expires_at: new Date(now.getTime() + TOKEN_TTL_HOURS * 3600 * 1000).toISOString(),
+    },
+  };
+}
+
+export function requestStatus(record, now = new Date()) {
+  if (!record) return 'none';
+  if (record.status === 'pending' && record.token_expires_at && new Date(record.token_expires_at) <= now) return 'expired';
+  return record.status;
+}
+
+/**
+ * Verify a guardian's token. On success the server writes the guardian's ledger
+ * entries (collect and share, separately) and marks the request completed.
+ */
+export async function verifyGuardianToken(record, token, { now = new Date(), typedName } = {}) {
+  if (!record) return { ok: false, error: 'not_found' };
+  const status = requestStatus(record, now);
+  if (status !== 'pending') return { ok: false, error: status === 'expired' ? 'expired' : 'not_pending' };
+  if (!safeEqual(await sha256Hex(token), record.token_hash)) return { ok: false, error: 'token_mismatch' };
+  if (!typedName || String(typedName).trim().length < 2) return { ok: false, error: 'signature_required' };
+  return { ok: true, error: null, completed: { ...record, status: 'completed', completed_at: now.toISOString(), guardian_signature_name: String(typedName).trim(), token_hash: null } };
+}
+
+// ---------------------------------------------------------------- connection gate
+
+/**
+ * May this athlete connect a wearable now?
+ * @returns {{allowed: boolean, reason: string, collect?: object}}
+ */
+export function canConnectWearable({ ageStatus, residencyState, ledger = [], email, birthDate, now = new Date(), syntheticOnly = SYNTHETIC_DATA_ONLY, pilotStates = PILOT_STATES }) {
+  if (!ageStatus || ageStatus === 'invalid' || ageStatus === 'future') return { allowed: false, reason: 'dob_required' };
+  if (ageStatus === 'blocked_under_13') return { allowed: false, reason: 'not_eligible' };
+  if (!residencyState) return { allowed: false, reason: 'residency_required' };
+  if (!pilotStates.includes(String(residencyState).toUpperCase())) return { allowed: false, reason: 'outside_pilot_area' };
+  if (syntheticOnly && !isTestAccount(email)) return { allowed: false, reason: 'synthetic_only' };
+  const collect = effectiveConsent(ledger, { kind: 'collect', ageStatus, birthDate, now });
+  if (collect.needs.length) return { allowed: false, reason: `needs_${collect.needs[0]}`, collect };
+  return { allowed: true, reason: 'ok', collect };
+}

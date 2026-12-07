@@ -2,16 +2,18 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { Dumbbell, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
-import { base44 } from '@/api/base44Client';
+import { saveUserRole } from '@/lib/saveUserRole';
+import { toast } from 'sonner';
 
 export default function AthleteOnboarding() {
   const { refetchUser } = useAuth();
 
   const handleDone = async () => {
     try {
-      await base44.auth.updateMe({ user_type: 'athlete' });
+      await saveUserRole('athlete');
     } catch {
-      // non-fatal — localStorage role already set by OnboardingWizard
+      toast.error("We couldn't save your role. Check your connection and try again.");
+      return;
     }
     await refetchUser();
   };

@@ -23,6 +23,7 @@ export default [
       "src/lib/runtimeDetect.js",
       "src/lib/capacitorAuth.js",
       "src/api/base44Client.js",
+      "src/lib/wearables/**/*.js",
     ],
     ...pluginJs.configs.recommended,
     ...pluginReact.configs.flat.recommended,

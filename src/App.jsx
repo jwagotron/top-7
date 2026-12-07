@@ -12,6 +12,9 @@ import { ThemeProvider } from '@/lib/ThemeContext';
 import { RoleProvider, useRole } from '@/lib/RoleContext';
 import { DEFAULT_ROUTE, isRouteAllowed } from '@/lib/roleConfig';
 import OnboardingWizard from '@/components/onboarding/OnboardingWizard';
+import CoachOnboarding from '@/components/onboarding/CoachOnboarding';
+import AthleteSetup from '@/components/onboarding/AthleteSetup';
+import { usePendingOnboarding } from '@/lib/onboardingProgress';
 import JoinTeam from '@/pages/JoinTeam';
 import ErrorBoundary from '@/lib/ErrorBoundary';
 import { base44 } from '@/api/base44Client';
@@ -27,7 +30,9 @@ import Terms from '@/pages/Terms';
 import Support from '@/pages/Support';
 import DeleteAccount from '@/pages/DeleteAccount';
 import AuthReturn from '@/pages/AuthReturn';
+import Mfa from '@/pages/Mfa';
 import Landing from '@/pages/Landing';
+import GuardianConfirm from '@/pages/GuardianConfirm';
 import PageTitleManager from '@/components/PageTitleManager';
 
 import Dashboard from '@/pages/Dashboard';
@@ -207,6 +212,9 @@ const AuthenticatedApp = () => {
   const { isLoadingAuth, isLoadingPublicSettings, authError, user } = useAuth();
   const { role } = useRole();
   const location = useLocation();
+  // Setup step still owed right after the role chooser (coach team setup / athlete profile + team code).
+  const pendingOnboarding = usePendingOnboarding(user?.email);
+  const onboardingStep = user && role && pendingOnboarding === role ? pendingOnboarding : null;
 
   // Comprehensive diagnostic logging for Android debugging
   if (typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) console.log('[app] AuthenticatedApp render —', {
@@ -251,7 +259,11 @@ const AuthenticatedApp = () => {
 
         {/* All app routes — gated by ProtectedRoute. The root URL doubles as the public product page when signed out. */}
         <Route element={<ProtectedRoute unauthenticatedElement={location.pathname === '/' ? <Landing /> : <Navigate to="/login" replace />} />}>
-          {role ? (
+          {onboardingStep === 'coach' ? (
+            <Route path="*" element={<CoachOnboarding userType="coach" />} />
+          ) : onboardingStep === 'athlete' ? (
+            <Route path="*" element={<AthleteSetup userType="athlete" />} />
+          ) : role ? (
             <Route path="*" element={<AnimatedRoutes />} />
           ) : (
             <Route path="*" element={<OnboardingWizard />} />
@@ -293,7 +305,7 @@ function UrlHygiene() {
 // — no auth loading, no error gates, no redirects. Works in incognito.
 function AppContent() {
   const location = useLocation();
-  const isStandalonePublic = ['/privacy', '/terms', '/support', '/delete-account', '/auth-return'].some(p =>
+  const isStandalonePublic = ['/privacy', '/terms', '/support', '/delete-account', '/auth-return', '/mfa', '/guardian-consent'].some(p =>
     location.pathname === p || location.pathname.startsWith(p + '/')
   );
 
@@ -308,6 +320,8 @@ function AppContent() {
           <Route path="/support" element={<Support />} />
           <Route path="/delete-account" element={<DeleteAccount />} />
           <Route path="/auth-return" element={<AuthReturn />} />
+          <Route path="/mfa" element={<Mfa />} />
+          <Route path="/guardian-consent" element={<GuardianConfirm />} />
         </Routes>
       </>
     );

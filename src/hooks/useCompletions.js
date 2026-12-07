@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import { formatDateOnly } from '@/lib/dateUtils';
+import { endCompletion, findExistingCompletion } from '@/lib/completionGuard';
 
 /**
  * Shared hook for athlete workout completions.
@@ -35,7 +36,10 @@ export function useCompletions(athleteEmail) {
 
   const completeMut = useMutation({
     mutationFn: async ({ workout, notes }) => {
-      const existing = completions.find(c => c.planned_workout_id === workout.id);
+      // Prefer a real (non-optimistic) cached record, else ask the server, so a
+      // repeat tap or stale cache updates the existing record instead of duplicating it.
+      const cached = completions.find(c => c.planned_workout_id === workout.id && !String(c.id).startsWith('optimistic-'));
+      const existing = cached || await findExistingCompletion(athleteEmail, workout.id);
       let completionResult;
       if (existing) {
         completionResult = await base44.entities.WorkoutCompletion.update(existing.id, {
@@ -90,7 +94,8 @@ export function useCompletions(athleteEmail) {
     onError: (_err, _vars, ctx) => {
       if (ctx?.previous) qc.setQueryData(['completions', athleteEmail], ctx.previous);
     },
-    onSettled: () => {
+    onSettled: (_data, _err, vars) => {
+      if (vars?.workout?.id) endCompletion(vars.workout.id);
       qc.invalidateQueries({ queryKey: ['completions', athleteEmail] });
       qc.invalidateQueries({ queryKey: ['planned-workouts'] });
       qc.invalidateQueries({ queryKey: ['my-plan-workouts'] });
