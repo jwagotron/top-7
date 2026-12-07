@@ -20,6 +20,7 @@ import {
 } from 'recharts';
 import RaceGoalForm from '@/components/athlete/RaceGoalForm';
 import CoachNoteForm from '@/components/athlete/CoachNoteForm';
+import AthleteRecordsCard from '@/components/athlete/AthleteRecordsCard';
 import { parseDateOnly } from '@/lib/dateUtils';
 import { useAuth } from '@/lib/AuthContext';
 import { cn } from '@/lib/utils';
@@ -137,8 +138,26 @@ export default function AthleteProfile() {
 
   const { data: raceGoals = [], isLoading: loadingGoals } = useQuery({
     queryKey: ['race-goals', athleteEmail],
-    queryFn: () => base44.entities.RaceGoal.filter({ athlete_email: athleteEmail }),
-    enabled: !!athleteEmail,
+    // Coaches can't read an athlete's RaceGoal rows directly; getAthleteRaceGoals checks the caller
+    // is an active coach of this athlete. The athlete viewing their own profile keeps the direct read.
+    queryFn: async () => {
+      if (!!user?.email && user.email === athleteEmail) {
+        return base44.entities.RaceGoal.filter({ athlete_email: athleteEmail });
+      }
+      const res = await base44.functions.invoke('getAthleteRaceGoals', { athlete_email: athleteEmail });
+      return res.data?.race_goals || [];
+    },
+    enabled: !!athleteEmail && !!user?.email,
+  });
+
+  // Read-only records summary (PRs, predictions, streaks, badges, goals) via getAthleteRecords.
+  const { data: athleteRecords } = useQuery({
+    queryKey: ['athlete-records', athleteEmail],
+    queryFn: async () => {
+      const res = await base44.functions.invoke('getAthleteRecords', { athlete_email: athleteEmail });
+      return res.data || {};
+    },
+    enabled: !!athleteEmail && !!user?.email,
   });
 
   const { data: plannedWorkouts = [], isLoading: loadingWorkouts } = useQuery({
@@ -597,6 +616,7 @@ export default function AthleteProfile() {
                 </CardContent>
               </Card>
             ))}
+            <AthleteRecordsCard records={athleteRecords} />
           </TabsContent>
 
           {/* Messages tab */}
