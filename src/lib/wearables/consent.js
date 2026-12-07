@@ -16,7 +16,7 @@ import { isTestAccount, SYNTHETIC_DATA_ONLY, PILOT_STATES } from './config.js';
 import { normalizeCategories, intersectCategories, CATEGORY_KEYS } from './sharing.js';
 import { eighteenthBirthday } from './age.js';
 
-export const NOTICE_VERSION = '2026-12-06.v2';
+export const NOTICE_VERSION = '2026-12-06.v3'; // v3: operator named (Stratagem Holdings, LLC)
 export const KINDS = ['collect', 'share'];
 export const ROLES = ['teen', 'guardian', 'adult'];
 export const ACTIONS = ['grant', 'decline', 'revoke'];

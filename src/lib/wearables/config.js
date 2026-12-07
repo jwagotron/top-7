@@ -25,5 +25,5 @@ export function isTestAccount(email) {
   return TEST_ACCOUNT_PATTERNS.some((re) => re.test(email.trim()));
 }
 
-/** Operator named in consent screens. Placeholder until the entity decision is final. */
-export const OPERATOR_NAME = '[Operator legal name]';
+/** Operator named in consent screens. Chosen by Daniel, Dec 6 2026. */
+export const OPERATOR_NAME = 'Stratagem Holdings, LLC';
