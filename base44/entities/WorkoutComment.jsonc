@@ -4,7 +4,14 @@
   "properties": {
     "workout_id": {
       "type": "string",
-      "description": "Reference to PlannedWorkout or Workout"
+      "description": "Reference to PlannedWorkout or Workout",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "user_email": {
       "type": "string",
@@ -30,6 +37,31 @@
       "type": "boolean",
       "default": false,
       "description": "True if athlete feedback after completion"
+    },
+    "athlete_email": {
+      "type": "string",
+      "description": "Email of the athlete the workout belongs to (set at creation; lets the athlete read coach comments)",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
+    },
+    "coach_emails": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Emails of the coach(es) of that athlete (set at creation; lets coaches read athlete comments)",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     }
   },
   "required": [
@@ -54,6 +86,16 @@
       "$or": [
         {
           "data.user_email": "{{user.email}}"
+        },
+        {
+          "data.athlete_email": "{{user.email}}"
+        },
+        {
+          "data.coach_emails": {
+            "$in": [
+              "{{user.email}}"
+            ]
+          }
         },
         {
           "user_condition": {
