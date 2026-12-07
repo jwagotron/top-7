@@ -22,10 +22,10 @@ Deno.serve(async (req) => {
     const service = base44.asServiceRole.entities;
     const email = user.email;
     const userId = user.id;
-    const deletedIds = new Set<string>();
-    const deleted: Record<string, number> = {};
+    const deletedIds = new Set();
+    const deleted = {};
 
-    const deleteRecords = async (entityName: string, query: Record<string, unknown>) => {
+    const deleteRecords = async (entityName, query) => {
       const entity = service[entityName];
       const records = await entity.filter(query);
       for (const record of records || []) {
@@ -44,7 +44,7 @@ Deno.serve(async (req) => {
     for (const plan of assignedPlans || []) {
       if (plan.coach_email === email) continue;
       const assigned = Array.isArray(plan.assigned_to)
-        ? plan.assigned_to.filter((value: string) => value !== email)
+        ? plan.assigned_to.filter((value) => value !== email)
         : [];
       await service.TrainingPlan.update(plan.id, { assigned_to: assigned });
     }
@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
     for (const group of athleteGroups || []) {
       if (group.coach_email === email) continue;
       const athleteEmails = Array.isArray(group.athlete_emails)
-        ? group.athlete_emails.filter((value: string) => value !== email)
+        ? group.athlete_emails.filter((value) => value !== email)
         : [];
       await service.AthleteGroup.update(group.id, { athlete_emails: athleteEmails });
     }
