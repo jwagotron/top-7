@@ -4,11 +4,25 @@
   "properties": {
     "team_id": {
       "type": "string",
-      "description": "Reference to Team"
+      "description": "Reference to Team",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "athlete_email": {
       "type": "string",
-      "description": "Email of the athlete"
+      "description": "Email of the athlete",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "athlete_name": {
       "type": "string",
@@ -16,7 +30,14 @@
     },
     "coach_email": {
       "type": "string",
-      "description": "Email of the coach (denormalized for easy querying)"
+      "description": "Email of the coach (denormalized for easy querying)",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "status": {
       "type": "string",
@@ -46,19 +67,9 @@
   ],
   "rls": {
     "create": {
-      "$or": [
-        {
-          "data.athlete_email": "{{user.email}}"
-        },
-        {
-          "data.coach_email": "{{user.email}}"
-        },
-        {
-          "user_condition": {
-            "role": "admin"
-          }
-        }
-      ]
+      "user_condition": {
+        "role": "admin"
+      }
     },
     "read": {
       "$or": [
