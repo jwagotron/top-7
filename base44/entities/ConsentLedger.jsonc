@@ -1,0 +1,134 @@
+{
+  "name": "ConsentLedger",
+  "type": "object",
+  "properties": {
+    "athlete_user_id": {
+      "type": "string"
+    },
+    "athlete_email": {
+      "type": "string",
+      "description": "lowercase"
+    },
+    "actor_role": {
+      "type": "string",
+      "enum": [
+        "teen",
+        "guardian",
+        "adult"
+      ]
+    },
+    "actor_email": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "collect",
+        "share"
+      ]
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "grant",
+        "decline",
+        "revoke"
+      ],
+      "enumColors": [
+        "green",
+        "gray",
+        "red"
+      ]
+    },
+    "categories": {
+      "type": "object",
+      "description": "{workouts, heart_rate, sleep, hrv, readiness}: booleans"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "recipients": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Share: coach emails at time of consent"
+    },
+    "notice_version": {
+      "type": "string"
+    },
+    "notice_hash": {
+      "type": "string",
+      "description": "SHA-256 of the exact notice template shown"
+    },
+    "guardian_verification": {
+      "type": "object",
+      "description": "{method, guardian_email, guardian_name, signature_name, request_id}"
+    },
+    "ip": {
+      "type": "string",
+      "rls": {
+        "read": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
+    },
+    "user_agent": {
+      "type": "string",
+      "rls": {
+        "read": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
+    },
+    "recorded_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "athlete_email",
+    "actor_role",
+    "kind",
+    "action",
+    "notice_version",
+    "notice_hash",
+    "recorded_at"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "data.athlete_email": "{{user.email}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}
