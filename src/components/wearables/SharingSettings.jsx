@@ -10,7 +10,7 @@ import { withdrawConsent } from '@/lib/wearables/api';
  *  - Stop collecting: every watch service is disconnected (tokens revoked), sync and
  *    exports stop; optional deletion is completed within 45 days (backups within 6 months).
  */
-export default function SharingSettings({ step, collect, share, needs = {}, onWithdrawn }) {
+export default function SharingSettings({ step, collect, share, needs = {}, onWithdrawn, mine = {} }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   // describeSharing returns {shared, notShared}. (describeCategories returns {on, off}.)
@@ -41,8 +41,8 @@ export default function SharingSettings({ step, collect, share, needs = {}, onWi
         <p><strong>Shared with your coach:</strong> {s.shared.length ? s.shared.join(', ') : 'nothing'}{needs.share?.length ? ' (waiting on consent)' : ''}</p>
         <p className="text-xs text-muted-foreground">GPS location and routes are never collected.</p>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" disabled={busy || !s.shared.length} onClick={() => withdraw('share')}>Stop sharing with coach</Button>
-          <Button size="sm" variant="outline" disabled={busy || !c.shared.length} onClick={() => withdraw('collect')}>Stop collecting</Button>
+          <Button size="sm" variant="outline" disabled={busy || (!s.shared.length && !mine.share)} onClick={() => withdraw('share')}>Stop sharing with coach</Button>
+          <Button size="sm" variant="outline" disabled={busy || (!c.shared.length && !mine.collect)} onClick={() => withdraw('collect')}>Stop collecting</Button>
           <Button size="sm" variant="destructive" disabled={busy} onClick={() => withdraw('collect', true)}>Stop and delete my watch data</Button>
         </div>
         {msg && <p className="text-muted-foreground" role="status">{msg}</p>}
