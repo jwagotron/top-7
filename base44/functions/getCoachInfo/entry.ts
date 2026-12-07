@@ -8,7 +8,7 @@ Deno.serve(async (req) => {
     const __probe = await req.clone().json().catch(() => ({}));
     if (__probe && __probe.fn_version_probe) return Response.json({ fn_version: 'getCoachInfo-name-2026-12-07' });
     const base44 = createClientFromRequest(req);
-    const user = await base44.auth.me();
+    const user = await base44.auth.me().catch(() => null); // no/invalid token -> 401, not 500
     if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
 
     const { coach_email } = await req.json();
