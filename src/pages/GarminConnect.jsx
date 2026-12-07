@@ -64,6 +64,13 @@ export default function GarminConnect() {
     return mine?.action === 'grant' ? mine.categories : null;
   }, [ledger, role]);
 
+  // The athlete's OWN latest share grant. A teen can withdraw their own consent even while
+  // the guardian's is pending (Counsel memo 2.3: either party can revoke, as easily as consenting).
+  const myShared = useMemo(() => {
+    const mine = ledger.filter((e) => e.actor_role === role && e.kind === 'share').sort((a, b) => b.recorded_at.localeCompare(a.recorded_at))[0];
+    return mine?.action === 'grant' ? mine.categories : null;
+  }, [ledger, role]);
+
   const gate = useMemo(() => (age
     ? canConnectWearable({ ageStatus: age.status, residencyState: age.residencyState, ledger, email: user?.email, birthDate: age.birthDate })
     : { allowed: false, reason: 'dob_required' }), [age, ledger, user?.email]);
@@ -147,7 +154,8 @@ export default function GarminConnect() {
             )}
             {eligible && (myCollectDone || skipped.collect) && (
               <SharingSettings step={minor ? 5 : 4} collect={collect?.categories} share={share?.categories}
-                needs={{ collect: collect?.needs, share: share?.needs }} onWithdrawn={onWithdrawn} />
+                needs={{ collect: collect?.needs, share: share?.needs }} onWithdrawn={onWithdrawn}
+                mine={{ collect: !!myCollected, share: !!myShared }} />
             )}
             <ProviderStatusList gate={gate} />
           </>
