@@ -8,24 +8,21 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
  * created by a coach on an athlete's behalf and cannot be deleted by the athlete
  * directly under normal RLS.
  */
-const FN_VERSION = 'del-v2-2026-12-06';
-
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
-    let user = null;
-    try { user = await base44.auth.me(); } catch (_e) { user = null; }
+    const user = await base44.auth.me();
     if (!user?.id || !user?.email) {
-      return Response.json({ error: 'Unauthorized', fn_version: FN_VERSION }, { status: 401 });
+      return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
     const service = base44.asServiceRole.entities;
     const email = user.email;
     const userId = user.id;
-    const deletedIds = new Set();
-    const deleted = {};
+    const deletedIds = new Set<string>();
+    const deleted: Record<string, number> = {};
 
-    const deleteRecords = async (entityName, query) => {
+    const deleteRecords = async (entityName: string, query: Record<string, unknown>) => {
       const entity = service[entityName];
       const records = await entity.filter(query);
       for (const record of records || []) {
@@ -44,7 +41,7 @@ Deno.serve(async (req) => {
     for (const plan of assignedPlans || []) {
       if (plan.coach_email === email) continue;
       const assigned = Array.isArray(plan.assigned_to)
-        ? plan.assigned_to.filter((value) => value !== email)
+        ? plan.assigned_to.filter((value: string) => value !== email)
         : [];
       await service.TrainingPlan.update(plan.id, { assigned_to: assigned });
     }
@@ -53,7 +50,7 @@ Deno.serve(async (req) => {
     for (const group of athleteGroups || []) {
       if (group.coach_email === email) continue;
       const athleteEmails = Array.isArray(group.athlete_emails)
-        ? group.athlete_emails.filter((value) => value !== email)
+        ? group.athlete_emails.filter((value: string) => value !== email)
         : [];
       await service.AthleteGroup.update(group.id, { athlete_emails: athleteEmails });
     }
@@ -71,28 +68,6 @@ Deno.serve(async (req) => {
     await deleteRecords('StreakBadge', { athlete_email: email });
     await deleteRecords('WorkoutComment', { user_email: email });
     await deleteRecords('WorkoutCompletion', { athlete_email: email });
-
-    // Wearable / consent-program data (admin-only entities, so service role is required).
-    // Device tokens, synced events and daily health metrics are deleted outright.
-    await deleteRecords('DeviceCredential', { user_email: email });
-    await deleteRecords('SyncEvent', { user_email: email });
-    await deleteRecords('DailyMetric', { user_email: email });
-    // Guardian verification requests (token hashes, signature names) for this athlete.
-    await deleteRecords('GuardianRequest', { athlete_email: email });
-
-    // ConsentLedger is proof of consent/withdrawal and is retained (about 3 years) per the
-    // retention rules, but the device/IP details are removed on account deletion. Rows are
-    // updated, never deleted. DataDeletionRequest rows are also kept as the audit trail.
-    const ledgerRows = await service.ConsentLedger.filter({ athlete_email: email });
-    let ledgerScrubbed = 0;
-    for (const row of ledgerRows || []) {
-      if (!row?.id) continue;
-      if (row.ip || row.user_agent) {
-        await service.ConsentLedger.update(row.id, { ip: '', user_agent: '' });
-        ledgerScrubbed += 1;
-      }
-    }
-    if (ledgerScrubbed) deleted.ConsentLedger_ip_ua_scrubbed = ledgerScrubbed;
 
     // Records where the user can appear on either side of a relationship/message.
     await deleteRecords('AthleteInvitation', { athlete_email: email });
@@ -125,12 +100,11 @@ Deno.serve(async (req) => {
       success: true,
       message: 'Your Top 7 account and associated app data were deleted.',
       deleted,
-      fn_version: FN_VERSION,
     });
   } catch (error) {
     console.error('[deleteMyAccount] deletion failed:', error);
     return Response.json(
-      { error: 'Account deletion could not be completed. No further deletion should be attempted until this error is resolved.', fn_version: FN_VERSION },
+      { error: 'Account deletion could not be completed. No further deletion should be attempted until this error is resolved.' },
       { status: 500 },
     );
   }
