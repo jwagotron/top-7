@@ -3,18 +3,42 @@
   "type": "object",
   "properties": {
     "user_email": {
-      "type": "string"
+      "type": "string",
+      "description": "Athlete email (lowercase)"
     },
     "provider": {
       "type": "string",
       "enum": [
         "garmin",
-        "strava"
+        "google_health",
+        "apple_health",
+        "health_connect",
+        "strava",
+        "manual"
+      ],
+      "enumColors": [
+        "blue",
+        "green",
+        "gray",
+        "green",
+        "yellow",
+        "gray"
       ],
       "default": "garmin"
     },
     "external_user_id": {
-      "type": "string"
+      "type": "string",
+      "description": "Provider user id (Garmin user id, Google healthUserId)"
+    },
+    "oauth_type": {
+      "type": "string",
+      "enum": [
+        "garmin_oauth",
+        "google_oauth",
+        "on_device",
+        "none"
+      ],
+      "description": "How this connection authenticates"
     },
     "status": {
       "type": "string",
@@ -24,11 +48,28 @@
         "pending",
         "error"
       ],
+      "enumColors": [
+        "green",
+        "gray",
+        "yellow",
+        "red"
+      ],
       "default": "disconnected"
+    },
+    "is_primary": {
+      "type": "boolean",
+      "default": false,
+      "description": "Athlete's primary source; wins dedupe"
+    },
+    "sync_enabled": {
+      "type": "boolean",
+      "default": false,
+      "description": "Server sets true only while collect consent is effective"
     },
     "consented_at": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "Legacy; kept for compatibility. Real consent lives in ConsentLedger."
     },
     "disconnected_at": {
       "type": "string",
@@ -38,8 +79,13 @@
       "type": "string",
       "format": "date-time"
     },
+    "sync_cursor": {
+      "type": "string",
+      "description": "Provider paging cursor / HealthKit anchor (not a secret)"
+    },
     "scopes": {
-      "type": "string"
+      "type": "string",
+      "description": "Granted scopes (minimal; never location)"
     },
     "error_message": {
       "type": "string"
@@ -51,7 +97,9 @@
   ],
   "rls": {
     "create": {
-      "data.user_email": "{{user.email}}"
+      "user_condition": {
+        "role": "admin"
+      }
     },
     "read": {
       "$or": [
@@ -66,28 +114,14 @@
       ]
     },
     "update": {
-      "$or": [
-        {
-          "data.user_email": "{{user.email}}"
-        },
-        {
-          "user_condition": {
-            "role": "admin"
-          }
-        }
-      ]
+      "user_condition": {
+        "role": "admin"
+      }
     },
     "delete": {
-      "$or": [
-        {
-          "data.user_email": "{{user.email}}"
-        },
-        {
-          "user_condition": {
-            "role": "admin"
-          }
-        }
-      ]
+      "user_condition": {
+        "role": "admin"
+      }
     }
   }
 }
