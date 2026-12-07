@@ -1,0 +1,103 @@
+{
+  "name": "DataDeletionRequest",
+  "type": "object",
+  "properties": {
+    "user_email": {
+      "type": "string"
+    },
+    "user_id": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "user_withdrawal",
+        "guardian_withdrawal",
+        "under_13",
+        "account_deletion",
+        "admin"
+      ]
+    },
+    "requested_by": {
+      "type": "string",
+      "description": "teen | guardian | adult | system | admin"
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "wearable_data",
+        "account"
+      ],
+      "default": "wearable_data"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "completed",
+        "failed"
+      ],
+      "enumColors": [
+        "yellow",
+        "green",
+        "red"
+      ],
+      "default": "pending"
+    },
+    "requested_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "due_by": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "backup_purge_by": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "completed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "last_error": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "user_email",
+    "reason",
+    "status",
+    "requested_at",
+    "due_by"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "data.user_email": "{{user.email}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}
