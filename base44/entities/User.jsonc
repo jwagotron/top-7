@@ -25,6 +25,56 @@
     "coach_email": {
       "type": "string",
       "description": "Legacy field - kept for compatibility"
+    },
+    "birth_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Date of birth (13+ only; not stored for under-13s)",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "collaborator_role": "editor"
+          }
+        }
+      }
+    },
+    "age_band": {
+      "type": "string",
+      "enum": [
+        "under_13",
+        "teen",
+        "adult"
+      ],
+      "rls": {
+        "update": {
+          "user_condition": {
+            "collaborator_role": "editor"
+          }
+        }
+      }
+    },
+    "age_verified_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Set once by the neutral age screen; no retries",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "collaborator_role": "editor"
+          }
+        }
+      }
+    },
+    "residency_state": {
+      "type": "string",
+      "description": "US state of residence from sign-up (pilot: SC only)",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "collaborator_role": "editor"
+          }
+        }
+      }
     }
   },
   "required": [
