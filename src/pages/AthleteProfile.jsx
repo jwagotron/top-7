@@ -157,7 +157,7 @@ export default function AthleteProfile() {
       const res = await base44.functions.invoke('getAthleteRecords', { athlete_email: athleteEmail });
       return res.data || {};
     },
-    enabled: !!athleteEmail && !!user?.email,
+    enabled: !!athleteEmail && !!user?.email && user.email !== athleteEmail,
   });
 
   const { data: plannedWorkouts = [], isLoading: loadingWorkouts } = useQuery({
