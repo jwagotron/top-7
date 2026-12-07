@@ -76,7 +76,6 @@ Deno.serve(async (req) => {
     await deleteRecords('DailyMetric', { user_email: email });
     // Guardian verification requests (token hashes, signature names) for this athlete.
     await deleteRecords('GuardianRequest', { athlete_email: email });
-    await deleteRecords('GuardianRequest', { guardian_email: email });
 
     // ConsentLedger is proof of consent/withdrawal and is retained (about 3 years) per the
     // retention rules, but the device/IP details are removed on account deletion. Rows are
