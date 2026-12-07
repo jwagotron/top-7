@@ -12,6 +12,13 @@ const energyColors = {
   exhausted: 'text-destructive bg-destructive/10',
 };
 
+const sorenessColors = {
+  none: 'text-secondary bg-secondary/10',
+  mild: 'text-primary bg-primary/10',
+  moderate: 'text-accent bg-accent/10',
+  severe: 'text-destructive bg-destructive/10',
+};
+
 const rpeColor = (rpe) => {
   if (!rpe) return 'bg-muted text-muted-foreground';
   if (rpe <= 4) return 'bg-secondary/15 text-secondary';
@@ -102,6 +109,11 @@ export default function AthleteFeedbackList({ teamId, plannedWorkouts, athleteEm
               {fb.rpe && (
                 <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${rpeColor(fb.rpe)}`}>
                   <Zap className="w-3 h-3" /> RPE {fb.rpe}/10
+                </span>
+              )}
+              {fb.soreness && (
+                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium capitalize ${sorenessColors[fb.soreness] || 'bg-muted text-muted-foreground'}`}>
+                  Soreness: {fb.soreness}
                 </span>
               )}
             </div>

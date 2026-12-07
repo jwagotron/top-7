@@ -20,6 +20,7 @@ import {
 } from 'recharts';
 import RaceGoalForm from '@/components/athlete/RaceGoalForm';
 import CoachNoteForm from '@/components/athlete/CoachNoteForm';
+import AthleteRecordsCard from '@/components/athlete/AthleteRecordsCard';
 import { parseDateOnly } from '@/lib/dateUtils';
 import { useAuth } from '@/lib/AuthContext';
 import { cn } from '@/lib/utils';
@@ -137,8 +138,26 @@ export default function AthleteProfile() {
 
   const { data: raceGoals = [], isLoading: loadingGoals } = useQuery({
     queryKey: ['race-goals', athleteEmail],
-    queryFn: () => base44.entities.RaceGoal.filter({ athlete_email: athleteEmail }),
-    enabled: !!athleteEmail,
+    // Coaches can't read an athlete's RaceGoal rows directly; getAthleteRaceGoals checks the caller
+    // is an active coach of this athlete. The athlete viewing their own profile keeps the direct read.
+    queryFn: async () => {
+      if (!!user?.email && user.email === athleteEmail) {
+        return base44.entities.RaceGoal.filter({ athlete_email: athleteEmail });
+      }
+      const res = await base44.functions.invoke('getAthleteRaceGoals', { athlete_email: athleteEmail });
+      return res.data?.race_goals || [];
+    },
+    enabled: !!athleteEmail && !!user?.email,
+  });
+
+  // Read-only records summary (PRs, predictions, streaks, badges, goals) via getAthleteRecords.
+  const { data: athleteRecords } = useQuery({
+    queryKey: ['athlete-records', athleteEmail],
+    queryFn: async () => {
+      const res = await base44.functions.invoke('getAthleteRecords', { athlete_email: athleteEmail });
+      return res.data || {};
+    },
+    enabled: !!athleteEmail && !!user?.email && user.email !== athleteEmail,
   });
 
   const { data: plannedWorkouts = [], isLoading: loadingWorkouts } = useQuery({
@@ -147,10 +166,28 @@ export default function AthleteProfile() {
     enabled: !!athleteEmail,
   });
 
+  // Coaches can't read WorkoutCompletion records directly (only the athlete or an admin can),
+  // so go through getTeamCompletions, which checks the caller coaches this athlete and only
+  // returns completions of the planned workouts shown here. The athlete viewing their own
+  // profile keeps the direct read.
+  const viewingSelf = !!user?.email && user.email === athleteEmail;
+  const plannedIdsKey = plannedWorkouts.map(w => w.id).join(',');
   const { data: completions = [] } = useQuery({
-    queryKey: ['completions-athlete', athleteEmail],
-    queryFn: () => base44.entities.WorkoutCompletion.filter({ athlete_email: athleteEmail }, '-completed_at', 300),
-    enabled: !!athleteEmail,
+    queryKey: ['completions-athlete', athleteEmail, viewingSelf ? 'self' : plannedIdsKey],
+    queryFn: async () => {
+      if (viewingSelf) {
+        return base44.entities.WorkoutCompletion.filter({ athlete_email: athleteEmail }, '-completed_at', 300);
+      }
+      if (!plannedWorkouts.length) return [];
+      const res = await base44.functions.invoke('getTeamCompletions', {
+        athlete_emails: [athleteEmail],
+        planned_workout_ids: plannedWorkouts.map(w => w.id),
+      });
+      return res.data?.completions || [];
+    },
+    enabled: !!athleteEmail && !!user?.email && (viewingSelf || !loadingWorkouts),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   const { data: allMessages = [] } = useQuery({
@@ -159,9 +196,19 @@ export default function AthleteProfile() {
     enabled: !!athleteEmail && !!user?.email,
   });
 
+  // Coaches can't read AthleteFeedback records directly (only the athlete or an admin can),
+  // so go through getTeamFeedback, which checks the caller owns the team and the athlete
+  // is an active member. Without a team context, fall back to the direct read.
+  const feedbackTeamId = membership?.team_id || legacyMemberships[0]?.team_id || null;
   const { data: feedback = [] } = useQuery({
-    queryKey: ['feedback-athlete', athleteEmail],
-    queryFn: () => base44.entities.AthleteFeedback.filter({ athlete_email: athleteEmail }),
+    queryKey: ['feedback-athlete', athleteEmail, feedbackTeamId],
+    queryFn: async () => {
+      const rows = feedbackTeamId
+        ? (await base44.functions.invoke('getTeamFeedback', { team_id: feedbackTeamId, athlete_email: athleteEmail })).data?.feedback || []
+        : await base44.entities.AthleteFeedback.filter({ athlete_email: athleteEmail });
+      // Oldest first, so the RPE trend chart's slice(-12) shows the latest entries in order.
+      return [...rows].sort((a, b) => new Date(a.created_date || 0) - new Date(b.created_date || 0));
+    },
     enabled: !!athleteEmail,
   });
 
@@ -196,7 +243,10 @@ export default function AthleteProfile() {
   const completedIds = new Set(completions.filter(c => c.status === 'completed').map(c => c.planned_workout_id));
   const today = new Date();
   const pastWorkouts = plannedWorkouts.filter(w => parseDateOnly(w.scheduled_date) <= today);
-  const compliance = pastWorkouts.length > 0 ? Math.round((completedIds.size / pastWorkouts.length) * 100) : 0;
+  // Count only due workouts that were completed. Athletes can finish future workouts early,
+  // which used to push this above the total (e.g. "4 of 2", 200%).
+  const pastCompletedCount = pastWorkouts.filter(w => completedIds.has(w.id)).length;
+  const compliance = pastWorkouts.length > 0 ? Math.round((pastCompletedCount / pastWorkouts.length) * 100) : 0;
 
   const totalDistanceKm = completions
     .filter(c => c.status === 'completed' && c.distance_logged_km)
@@ -320,7 +370,7 @@ export default function AthleteProfile() {
         {pastWorkouts.length > 0 && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <StatCard
-              icon={CalendarCheck} label="Completed" value={completedIds.size}
+              icon={CalendarCheck} label="Completed" value={pastCompletedCount}
               sub={`of ${pastWorkouts.length} workouts`}
               color="text-secondary" bg="bg-secondary/10"
             />
@@ -422,6 +472,38 @@ export default function AthleteProfile() {
                 })}
               </CardContent>
             </Card>
+
+            {/* Latest post-workout check-ins */}
+            {feedback.length > 0 && (
+              <Card data-testid="athlete-profile-feedback">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-semibold flex items-center gap-2">
+                    <MessageSquare className="w-4 h-4 text-primary" /> Recent Feedback
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {[...feedback].reverse().slice(0, 5).map(fb => {
+                    const w = plannedWorkouts.find(p => p.id === fb.workout_id);
+                    return (
+                      <div key={fb.id} className="rounded-xl border border-border/40 p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-medium truncate">{w?.title || 'Workout'}</p>
+                          <p className="text-xs text-muted-foreground shrink-0">
+                            {fb.created_date ? format(new Date(fb.created_date), 'MMM d') : ''}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 text-xs">
+                          {fb.rpe && <Badge variant="outline" className="gap-1"><Zap className="w-3 h-3" /> RPE {fb.rpe}/10</Badge>}
+                          {fb.soreness && <Badge variant="outline" className="capitalize">Soreness: {fb.soreness}</Badge>}
+                          {fb.energy_level && <Badge variant="outline" className="gap-1 capitalize"><Heart className="w-3 h-3" /> {fb.energy_level}</Badge>}
+                        </div>
+                        {fb.notes && <p className="text-sm text-muted-foreground italic border-l-2 border-border pl-3">"{fb.notes}"</p>}
+                      </div>
+                    );
+                  })}
+                </CardContent>
+              </Card>
+            )}
 
             {/* RPE trend if available */}
             {feedback.filter(f => f.rpe).length > 2 && (
@@ -534,6 +616,7 @@ export default function AthleteProfile() {
                 </CardContent>
               </Card>
             ))}
+            <AthleteRecordsCard records={athleteRecords} />
           </TabsContent>
 
           {/* Messages tab */}

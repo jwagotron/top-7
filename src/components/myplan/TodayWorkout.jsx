@@ -2,11 +2,14 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import { Button } from '@/components/ui/button';
-import { CheckCircle2, Clock, MapPin, Zap, StickyNote, Loader2, Moon, Flame, MessageSquare, Send } from 'lucide-react';
+import { CheckCircle2, Clock, MapPin, Zap, StickyNote, Loader2, Moon, Flame, MessageSquare } from 'lucide-react';
 import { useUnits } from '@/hooks/useUnits';
 import { cn } from '@/lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
+import WorkoutComments from '@/components/workouts/WorkoutComments';
+import WorkoutFeedbackDialog from '@/components/myplan/WorkoutFeedbackDialog';
+import { beginCompletion, endCompletion, findExistingCompletion } from '@/lib/completionGuard';
 
 const intensityConfig = {
   easy:      { label: 'Easy',       color: 'text-secondary',    bg: 'bg-secondary/10',    dot: 'bg-secondary' },
@@ -26,8 +29,7 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
   const qc = useQueryClient();
   const [showNotes, setShowNotes] = useState(false);
   const [notes, setNotes] = useState(completion?.notes || '');
-  const [showFeedback, setShowFeedback] = useState(false);
-  const [feedback, setFeedback] = useState({ rpe: '', energy_level: '', notes: '' });
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackSent, setFeedbackSent] = useState(false);
   const isCompleted = completion?.status === 'completed';
 
@@ -41,29 +43,6 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
     staleTime: 0,
   });
   const hasFeedback = feedbackSent || existingFeedback.length > 0;
-
-  const feedbackMut = useMutation({
-    mutationFn: async () => {
-      await base44.entities.AthleteFeedback.create({
-        workout_id: workout.id,
-        athlete_email: athleteEmail,
-        rpe: feedback.rpe ? Number(feedback.rpe) : undefined,
-        energy_level: feedback.energy_level || undefined,
-        notes: feedback.notes || undefined,
-        completion_status: 'completed',
-      });
-    },
-    onSuccess: () => {
-      setFeedbackSent(true);
-      setShowFeedback(false);
-      qc.invalidateQueries({ queryKey: ['athlete-feedback-workout', workout.id, athleteEmail] });
-      qc.invalidateQueries({ queryKey: ['athlete-feedback'] });
-      toast.success('Feedback sent to your coach');
-    },
-    onError: () => {
-      toast.error('Could not send feedback. Please try again.');
-    },
-  });
 
   const uncompleteMut = useMutation({
     mutationFn: async () => {
@@ -104,7 +83,6 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
     },
     onSuccess: (data) => {
       setFeedbackSent(false);
-      setFeedback({ rpe: '', energy_level: '', notes: '' });
       qc.invalidateQueries({ queryKey: ['shoes'] });
       qc.invalidateQueries({ queryKey: ['athlete-feedback'] });
       qc.invalidateQueries({ queryKey: ['athlete-feedback-workout', workout.id, athleteEmail] });
@@ -121,8 +99,12 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
   const completeMut = useMutation({
     mutationFn: async () => {
       let result;
-      if (completion?.id) {
-        result = await base44.entities.WorkoutCompletion.update(completion.id, {
+      // Reuse the existing record (from cache or, if missing/optimistic, the server)
+      // so repeated taps never create a second completion.
+      const knownId = completion?.id && !String(completion.id).startsWith('optimistic-') ? completion.id : null;
+      const existingId = knownId || (await findExistingCompletion(athleteEmail, workout.id))?.id;
+      if (existingId) {
+        result = await base44.entities.WorkoutCompletion.update(existingId, {
           status: 'completed',
           completed_at: new Date().toISOString(),
           notes: notes || undefined,
@@ -169,7 +151,7 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
             await base44.entities.Shoe.update(freshShoe.id, {
               mileage_km: (freshShoe.mileage_km || 0) + distanceToLog,
             });
-            const completionId = result?.id || completion?.id;
+            const completionId = result?.id || existingId;
             if (completionId) {
               await base44.entities.WorkoutCompletion.update(completionId, {
                 shoe_id: freshShoe.id,
@@ -212,6 +194,7 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
     },
     onSuccess: (data) => {
       setShowNotes(false);
+      setFeedbackOpen(true); // post-workout check-in: RPE, soreness, energy
       qc.invalidateQueries({ queryKey: ['shoes'] });
       toast.success('Workout completed! 🎉', {
         description: 'Great work — keep the momentum going.',
@@ -222,9 +205,16 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
       }
     },
     onSettled: () => {
+      if (workout?.id) endCompletion(workout.id);
       qc.invalidateQueries({ queryKey: ['completions', athleteEmail] });
     },
   });
+
+  const handleComplete = () => {
+    if (!workout?.id || completeMut.isPending) return;
+    if (!beginCompletion(workout.id)) return; // double tap / already saving
+    completeMut.mutate();
+  };
 
   // Rest day
   if (!workout) {
@@ -363,58 +353,14 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
         {/* Post-completion feedback */}
         {isCompleted && !hasFeedback && (
           <div className="pl-7">
-            {!showFeedback ? (
-              <button
-                type="button"
-                onClick={() => setShowFeedback(true)}
-                className="flex items-center gap-2 text-xs font-medium text-primary bg-primary/8 border border-primary/20 px-3 py-2 rounded-lg hover:bg-primary/15 transition-colors w-full"
-              >
-                <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                Send feedback to your coach
-              </button>
-            ) : (
-              <div className="space-y-3 rounded-xl border border-border/40 bg-muted/20 p-4">
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Feedback for Coach</p>
-                <div className="space-y-1">
-                  <p className="text-xs font-medium text-foreground">How did you feel?</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {['great', 'good', 'okay', 'tired', 'exhausted'].map(v => (
-                      <button key={v} type="button" onClick={() => setFeedback(p => ({ ...p, energy_level: v }))}
-                        className={cn('px-2.5 py-1 rounded-full text-xs font-medium border transition-all capitalize',
-                          feedback.energy_level === v ? 'bg-primary/15 border-primary/40 text-primary' : 'bg-muted border-transparent text-muted-foreground hover:bg-muted/80')}>
-                        {v}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <p className="text-xs font-medium text-foreground">Effort (RPE 1–10)</p>
-                  <div className="flex gap-1 flex-wrap">
-                    {[1,2,3,4,5,6,7,8,9,10].map(n => (
-                      <button key={n} type="button" onClick={() => setFeedback(p => ({ ...p, rpe: n }))}
-                        className={cn('w-8 h-8 rounded-lg text-xs font-bold border transition-all',
-                          feedback.rpe === n ? 'bg-primary text-white border-primary' : 'bg-muted border-transparent text-muted-foreground hover:bg-muted/80')}>
-                        {n}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <textarea
-                  className="w-full rounded-xl bg-card border border-border/40 px-3 py-2 text-sm resize-none outline-none focus:ring-1 focus:ring-primary/50 placeholder:text-muted-foreground/40"
-                  rows={2}
-                  placeholder="Any notes for your coach…"
-                  value={feedback.notes}
-                  onChange={e => setFeedback(p => ({ ...p, notes: e.target.value }))}
-                />
-                <div className="flex gap-2 justify-end">
-                  <Button type="button" variant="outline" size="sm" onClick={() => setShowFeedback(false)}>Cancel</Button>
-                  <Button type="button" size="sm" className="gap-1.5" onClick={() => feedbackMut.mutate()} disabled={feedbackMut.isPending}>
-                    {feedbackMut.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                    Send
-                  </Button>
-                </div>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => setFeedbackOpen(true)}
+              className="flex items-center gap-2 text-xs font-medium text-primary bg-primary/8 border border-primary/20 px-3 py-2 rounded-lg hover:bg-primary/15 transition-colors"
+            >
+              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+              Send feedback to your coach
+            </button>
           </div>
         )}
         {isCompleted && hasFeedback && (
@@ -453,7 +399,7 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
               <motion.div key="action" className="flex gap-2 flex-1">
                 <Button
                   className="flex-1 gap-2 h-10 bg-secondary hover:bg-secondary/90 text-white font-semibold shadow-sm shadow-secondary/20"
-                  onClick={() => completeMut.mutate()}
+                  onClick={handleComplete}
                   disabled={completeMut.isPending}
                 >
                   <AnimatePresence mode="wait">
@@ -481,7 +427,20 @@ export default function TodayWorkout({ workout, completion, athleteEmail }) {
             )}
           </AnimatePresence>
         </div>
+
+        {/* Comments thread with the coach */}
+        <div className="pl-7">
+          <WorkoutComments workoutId={workout.id} role="athlete" />
+        </div>
       </div>
+
+      <WorkoutFeedbackDialog
+        open={feedbackOpen}
+        onOpenChange={setFeedbackOpen}
+        workout={workout}
+        athleteEmail={athleteEmail}
+        onSent={() => setFeedbackSent(true)}
+      />
     </div>
   );
 }
