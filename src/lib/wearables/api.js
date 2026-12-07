@@ -1,0 +1,68 @@
+/**
+ * Client wrappers for the wearables backend. While WEARABLES_BACKEND_ENABLED is
+ * false every call resolves in preview mode and touches nothing: no entity reads
+ * or writes, no function calls, no email.
+ *
+ * When enabled, calls go to the server functions drafted in /wearables-drafts.
+ * Consent is written only by server functions (append-only ConsentLedger), never
+ * directly from the client, so nobody can mark their own guardian consent granted.
+ */
+import { base44 } from '@/api/base44Client';
+import { WEARABLES_BACKEND_ENABLED } from './config.js';
+import { normalizeCategories } from './sharing.js';
+
+const PREVIEW = { previewOnly: true };
+
+async function invoke(name, payload) {
+  const res = await base44.functions.invoke(name, payload || {});
+  const data = res?.data ?? res;
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+
+/** {ageStatus, residencyState, birthDateOnFile, ledger, guardianRequest, connections} */
+export async function getMyWearableStatus() {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, ageStatus: null, residencyState: null, ledger: [], guardianRequest: null, connections: [] };
+  return invoke('getMyWearableStatus');
+}
+
+/** One submission only; the server refuses later changes (support handles corrections). */
+export async function saveAgeAndResidency({ dob, residencyState }) {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW };
+  return invoke('saveDateOfBirth', { dob, residency_state: residencyState });
+}
+
+/** Teen or adult athlete records their own collect or share consent. */
+export async function recordConsent({ kind, action = 'grant', categories, sources, noticeVersion, noticeHash }) {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW };
+  return invoke('recordConsent', { kind, action, categories: normalizeCategories(categories), sources, notice_version: noticeVersion, notice_hash: noticeHash });
+}
+
+export async function requestGuardianReview({ guardianName, guardianEmail }) {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, status: 'pending' };
+  return invoke('requestGuardianConsent', { guardian_name: guardianName, guardian_email: guardianEmail });
+}
+
+/**
+ * Withdraw. kind: 'share' stops coach access; 'collect' also disconnects every watch
+ * service (tokens revoked), stops sync and exports. deleteData queues deletion (45 days).
+ */
+export async function withdrawConsent({ kind, deleteData = false }) {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW };
+  return invoke('revokeConsent', { kind, delete_data: !!deleteData });
+}
+
+/** Public: what the guardian page needs (athlete first name, coach names, status). */
+export async function getGuardianRequest(token) {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, athleteName: 'your athlete', coachNames: [], status: 'pending' };
+  return invoke('getGuardianRequest', { token });
+}
+
+export async function confirmGuardianConsent({ token, typedName, decision, collect, share, collectNoticeHash, shareNoticeHash }) {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, status: decision === 'approve' ? 'completed' : 'declined' };
+  return invoke('confirmGuardianConsent', {
+    token, guardian_typed_name: typedName, decision,
+    collect: normalizeCategories(collect), share: normalizeCategories(share),
+    collect_notice_hash: collectNoticeHash, share_notice_hash: shareNoticeHash,
+  });
+}

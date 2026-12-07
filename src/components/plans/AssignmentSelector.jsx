@@ -141,7 +141,11 @@ export default function AssignmentSelector({ value, onChange }) {
   };
 
   // PREVIEW ONLY — simulates athlete accepting invite
+  // Dev-only test helper: never available to coaches in production builds. Real links are
+  // created only when the athlete accepts the invite themselves.
+  const canSimulateAcceptance = import.meta.env.DEV && user?.role === 'admin';
   const handleSimulateAcceptance = async (inv) => {
+    if (!canSimulateAcceptance) return;
     try {
       if (typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) console.log('[Preview] Simulating acceptance for:', inv.athlete_email);
       // Create active coach-athlete relationship
@@ -289,6 +293,7 @@ export default function AssignmentSelector({ value, onChange }) {
                           <p className="text-xs text-muted-foreground truncate">{inv.athlete_email}</p>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
+                          {canSimulateAcceptance && (
                           <button
                             onClick={() => handleSimulateAcceptance(inv)}
                             title="Preview only: simulate athlete accepting invite"
@@ -296,6 +301,7 @@ export default function AssignmentSelector({ value, onChange }) {
                           >
                             Activate ⚡
                           </button>
+                          )}
                           <button
                             onClick={() => handleCancelInvite(inv.id)}
                             className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
