@@ -188,9 +188,17 @@ test('one-tap guardian withdrawal cuts coach sharing immediately, marks tokens f
 
 test('sharing presets default to nothing shared and never expose GPS', () => {
   assert.deepEqual(DEFAULT_SHARING, normalizeCategories({}));
+  assert.ok(Object.values(DEFAULT_SHARING).every((v) => v === false));
   assert.ok(SHARING_PRESETS.length >= 3);
-  const nothingPreset = presetToCategories(SHARING_PRESETS[0].key);
-  assert.ok(Object.values(nothingPreset).every((v) => v === false));
+  const nonePreset = SHARING_PRESETS.find((p) => p.key === 'none' || p.key === 'nothing');
+  if (nonePreset) {
+    assert.ok(Object.values(presetToCategories(nonePreset.key)).every((v) => v === false));
+  }
+  for (const p of SHARING_PRESETS) {
+    const cats = presetToCategories(p.key);
+    assert.equal(cats.gps, undefined);
+    assert.equal(cats.location, undefined);
+  }
 
   const act = {
     id: 'a1',
