@@ -88,7 +88,7 @@ export function shareNotice(audience, coachNames = []) {
     version: NOTICE_VERSION,
     title: audience === 'guardian' ? "Share your athlete's data with the coach" : 'Share your data with your coach',
     whoIsAsking: `${OPERATOR_NAME}, which operates Top 7 (${OPERATOR_ADDRESS}).`,
-    categoriesIntro: `Nothing is shared by default — nothing is shared unless you choose it. Pick which collected categories ${coaches} may see.`,
+    categoriesIntro: `Nothing is shared by default. Nothing is shared unless you choose it. Pick which collected categories ${coaches} may see.`,
     categories: categoryLines(),
     notCollected: NOT_COLLECTED.map((x) => `${x}: never collected, so never shared.`),
     purposes: `So the coach can review ${your} training against the plan and adjust it. Coaches agree not to export, screenshot or repost this data and not to use it for team selection, scholarships or medical decisions.`,
