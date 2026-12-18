@@ -26,6 +26,7 @@ import Register from '@/pages/Register';
 import ForgotPassword from '@/pages/ForgotPassword';
 import ResetPassword from '@/pages/ResetPassword';
 import Privacy from '@/pages/Privacy';
+import HealthPrivacy from '@/pages/HealthPrivacy';
 import Terms from '@/pages/Terms';
 import Support from '@/pages/Support';
 import DeleteAccount from '@/pages/DeleteAccount';
@@ -305,7 +306,7 @@ function UrlHygiene() {
 // — no auth loading, no error gates, no redirects. Works in incognito.
 function AppContent() {
   const location = useLocation();
-  const isStandalonePublic = ['/privacy', '/terms', '/support', '/delete-account', '/auth-return', '/mfa', '/guardian-consent'].some(p =>
+  const isStandalonePublic = ['/privacy', '/health-privacy', '/terms', '/support', '/delete-account', '/auth-return', '/mfa', '/guardian-consent'].some(p =>
     location.pathname === p || location.pathname.startsWith(p + '/')
   );
 
@@ -316,6 +317,7 @@ function AppContent() {
         <PageTitleManager isAuthenticated={false} />
         <Routes>
           <Route path="/privacy" element={<Privacy />} />
+          <Route path="/health-privacy" element={<HealthPrivacy />} />
           <Route path="/terms" element={<Terms />} />
           <Route path="/support" element={<Support />} />
           <Route path="/delete-account" element={<DeleteAccount />} />
