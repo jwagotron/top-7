@@ -4,7 +4,7 @@ import { OPERATOR_NAME, OPERATOR_ADDRESS, OPERATOR_CONTACT_EMAIL, TERMS_VERSION 
 
 export default function Terms() {
   return (
-    <LegalPageLayout title="Terms of Use" lastUpdated="December 18, 2026">
+    <LegalPageLayout title="Terms of Use" lastUpdated="Effective upon publication — December 2026">
       <p>
         <em>Version {TERMS_VERSION}</em>
       </p>
