@@ -1,43 +1,47 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
-import { validateGuardianRequest } from '@/lib/wearables/consent';
+import { validateGuardianRequest, normalizeRosterCode } from '@/lib/wearables/consent';
 import { buildGuardianEmail } from '@/lib/wearables/guardianEmail';
 import { requestGuardianReview } from '@/lib/wearables/api';
-
-const LABELS = {
-  none: 'Not requested',
-  pending: 'Waiting for guardian',
-  completed: 'Guardian responded',
-  declined: 'Declined',
-  expired: 'Link expired',
-};
+import { WEARABLES_BACKEND_ENABLED } from '@/lib/wearables/config';
 
 /**
- * Minor athletes: ask a parent or guardian to review. The guardian makes their own,
- * separate collect and share choices on their own page; the athlete cannot approve
- * on their behalf. Email sending is NOT wired (see wearables-drafts/README.md).
+ * Step 3 for athletes aged 13-17: ask a parent or guardian to review and consent.
+ * The guardian's email can't be the athlete's own email, and the guardian verifies
+ * their relationship using the team roster invite code on /guardian-consent.
  */
-export default function GuardianConsentCard({ step, athleteEmail, athleteName, status = 'none', onStatusChange }) {
+export default function GuardianConsentCard({ step = 3, athleteEmail, athleteName, status = 'none', onStatusChange }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [rosterCode, setRosterCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [showDraft, setShowDraft] = useState(false);
-  const draft = useMemo(() => buildGuardianEmail({ guardianName: name, athleteName }), [name, athleteName]);
+  const [preview, setPreview] = useState(null);
 
   const send = async (e) => {
     e.preventDefault();
+    setError('');
     const check = validateGuardianRequest({ athleteEmail, guardianEmail: email, guardianName: name });
     if (!check.ok) { setError(check.error); return; }
-    setError('');
     setBusy(true);
     try {
-      await requestGuardianReview({ guardianName: name, guardianEmail: email });
-      onStatusChange('pending');
+      const normCode = normalizeRosterCode(rosterCode);
+      const res = await requestGuardianReview({ guardianName: name, guardianEmail: email, rosterCode: normCode });
+      if (res.previewOnly) {
+        setPreview(
+          buildGuardianEmail({
+            guardianName: name,
+            athleteName,
+            confirmUrl: 'https://top-7.app/guardian-consent?token=[7-day-link]',
+            withdrawUrl: 'https://top-7.app/guardian-consent?token=[7-day-link]&mode=withdraw',
+            rosterCodeHint: normCode,
+          })
+        );
+      }
+      onStatusChange?.('pending');
     } catch (err) {
       setError(err?.message || 'Could not send the request.');
     } finally {
@@ -45,39 +49,57 @@ export default function GuardianConsentCard({ step, athleteEmail, athleteName, s
     }
   };
 
+  if (status === 'completed') {
+    return (
+      <Card>
+        <CardHeader><CardTitle className="text-base">{step}. Parent or guardian permission</CardTitle></CardHeader>
+        <CardContent className="text-sm text-muted-foreground">Parent or guardian consent is on file.</CardContent>
+      </Card>
+    );
+  }
+
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle className="text-base">{step ? `${step}. ` : ''}Parent or guardian permission</CardTitle>
-        <Badge variant="outline">{LABELS[status] || status}</Badge>
-      </CardHeader>
+      <CardHeader><CardTitle className="text-base">{step}. Parent or guardian permission</CardTitle></CardHeader>
       <CardContent className="space-y-3 text-sm">
-        <p className="text-muted-foreground">
-          Because you're under 18, nothing is collected from a watch until both you and a parent or guardian agree.
-          They choose separately what may be collected and what, if anything, your coach can see.
-        </p>
-        {status !== 'pending' && status !== 'completed' && (
-          <form onSubmit={send} className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="g-name">Parent or guardian name</Label>
-              <Input id="g-name" value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="g-email">Parent or guardian email</Label>
-              <Input id="g-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
-            {error && <p className="text-destructive" role="alert">{error}</p>}
-            <div className="flex gap-2">
-              <Button type="submit" size="sm" disabled={busy}>{busy ? 'Sending…' : 'Ask for permission'}</Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setShowDraft((v) => !v)}>
-                {showDraft ? 'Hide email preview' : 'Preview email'}
-              </Button>
-            </div>
-          </form>
+        <p>Because you are under 18, a parent or guardian must also agree before Top 7 connects to any watch service. They will verify your team roster code, choose what is collected and shared, accept the Terms of Use, and receive a one-tap withdrawal link.</p>
+        {status === 'pending' && (
+          <p className="text-amber-700 dark:text-amber-300 text-xs">
+            Waiting for your parent or guardian to respond.{!WEARABLES_BACKEND_ENABLED && ' (Preview mode: no email was sent.)'}
+          </p>
         )}
-        {status === 'pending' && <p>We'll let you know when your parent or guardian responds. The link lasts 7 days.</p>}
-        {showDraft && (
-          <pre className="whitespace-pre-wrap text-xs bg-muted rounded p-3">{`Subject: ${draft.subject}\n\n${draft.body}`}</pre>
+        <form onSubmit={send} className="space-y-3">
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <Label htmlFor="guardian-name">Parent or guardian name</Label>
+              <Input id="guardian-name" value={name} onChange={(e) => setName(e.target.value)} required />
+            </div>
+            <div>
+              <Label htmlFor="guardian-email">Parent or guardian email</Label>
+              <Input id="guardian-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+            </div>
+          </div>
+          <div>
+            <Label htmlFor="guardian-roster-hint">Team roster invite code (optional here; your guardian enters this to verify)</Label>
+            <Input
+              id="guardian-roster-hint"
+              value={rosterCode}
+              onChange={(e) => setRosterCode(e.target.value.toUpperCase())}
+              placeholder="e.g. TESTT7A1"
+              className="uppercase max-w-xs"
+            />
+          </div>
+          {error && <p className="text-xs text-destructive" role="alert">{error}</p>}
+          <Button type="submit" size="sm" disabled={busy}>
+            {status === 'pending' ? 'Send a new link' : 'Send review link to parent or guardian'}
+          </Button>
+        </form>
+        {preview && (
+          <details className="text-xs border rounded p-2 bg-muted/40" open>
+            <summary className="cursor-pointer font-medium">Preview of email (not sent)</summary>
+            <p className="mt-2 font-medium">Subject: {preview.subject}</p>
+            <pre className="whitespace-pre-wrap mt-1 font-sans text-muted-foreground">{preview.body}</pre>
+          </details>
         )}
       </CardContent>
     </Card>
