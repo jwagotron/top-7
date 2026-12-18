@@ -5,7 +5,7 @@ import { GOOGLE_LIMITED_USE } from '@/lib/wearables/consentText';
 
 export default function Privacy() {
   return (
-    <LegalPageLayout title="Privacy Policy" lastUpdated="December 18, 2026">
+    <LegalPageLayout title="Privacy Policy" lastUpdated="Effective upon publication — December 2026">
       <p>
         This Privacy Policy describes how <strong>{OPERATOR_NAME}</strong> ("Top 7", "we", "us",
         or "our") collects, uses, and shares information about you when you use our mobile and web
@@ -34,14 +34,19 @@ export default function Privacy() {
         for third-party advertising or cross-app tracking.
       </p>
 
-      <h2>Data Recipients &amp; Third-Party Services</h2>
+      <h2>Sources of Wearable Data</h2>
       <p>
-        Depending on the features you choose to use, data may be exchanged with:
+        If you choose to connect a watch or fitness app, Top 7 reads authorized summaries from
+        these sources: Garmin Connect (Garmin Ltd.), Google Health / Fitbit and Android Health
+        Connect (Google LLC), and Apple Health (Apple Inc.). These are sources, not recipients:
+        Top 7 does not send your data back to them.
       </p>
+
+      <h2>Data Recipients</h2>
+      <p>Your data is shared only with:</p>
       <ul>
-        <li><strong>Connected wearable platforms:</strong> Garmin Connect (Garmin Ltd.), Google Health / Android Health Connect (Google LLC), and Apple Health (Apple Inc.) solely to retrieve authorized summaries or sync training workouts you choose to connect.</li>
-        <li><strong>Your team’s coach(es):</strong> training logs and only the wearable categories you separately consent to share.</li>
-        <li><strong>Infrastructure processors:</strong> Base44 (application hosting and database) and transactional email providers, operating under contractual confidentiality and data-processing obligations.</li>
+        <li><strong>Your team’s coach(es):</strong> training logs, and only the wearable categories you separately and explicitly consent to share. Nothing is shared with coaches by default.</li>
+        <li><strong>Contracted infrastructure processors:</strong> Base44 (application hosting and database) and a transactional email provider, which process data only to run Top 7 for us under contractual confidentiality and data-processing obligations.</li>
       </ul>
 
       <h2>Google Sign-In &amp; Google Health API Limited Use</h2>
@@ -57,15 +62,19 @@ export default function Privacy() {
         wearable-enabled accounts. Athletes ages 13–17 must create their own accounts (coaches
         cannot create accounts for minors). Wearable data collection and coach sharing for minors
         require separate opt-in consent from both the teen and a verified parent or legal guardian,
-        with one-tap withdrawal available at any time.
+        with one-tap withdrawal available at any time. Top 7 is only for people 13 and older; if we
+        learn we hold data from someone under 13, we delete it immediately upon discovery.
       </p>
 
       <h2>Retention &amp; Account Deletion</h2>
       <p>
         We retain your account and training data while your account is active. You may delete your
         account at any time from Account Settings or via our{' '}
-        <a href="/delete-account">Account Deletion page</a>. Wearable data deletion requests are
-        completed within <strong>{DELETION_SLA_DAYS} days</strong> (and purged from backups within{' '}
+        <a href="/delete-account">Account Deletion page</a>. Withdrawing consent immediately stops
+        coach sharing and marks connected watch services for immediate disconnection, deregistration
+        and token revocation. Permanent deletion of previously synced health data is optional: you can
+        choose it with a checkbox when you withdraw, or send a separate deletion request. Deletion is
+        completed within <strong>{DELETION_SLA_DAYS} days</strong> (and backups are purged within{' '}
         <strong>{BACKUP_PURGE_MONTHS} months</strong>). Append-only consent ledger records (with
         IP/device metadata cleared on account deletion) may be retained for up to 3 years solely to
         demonstrate legal compliance.
@@ -73,8 +82,10 @@ export default function Privacy() {
 
       <h2>Security</h2>
       <p>
-        We use encryption in transit and at rest, role-based access controls, and OAuth token
-        protection. In the event of a qualifying security incident involving health data, we follow
+        Today we protect data with HTTPS/TLS encryption in transit and role-based access controls.
+        Encryption of stored data by our hosting platform, backup retention periods, and additional
+        encryption of watch-service access tokens are planned controls that are pending written
+        confirmation from Base44 and completion before real wearable data is collected. In the event of a qualifying security incident involving health data, we follow
         applicable breach notification laws (including the FTC Health Breach Notification Rule) and
         platform partner notice requirements.
       </p>
