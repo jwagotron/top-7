@@ -1,92 +1,88 @@
 import React from 'react';
 import LegalPageLayout from '@/components/legal/LegalPageLayout';
+import { OPERATOR_NAME, OPERATOR_ADDRESS, OPERATOR_CONTACT_EMAIL, TERMS_VERSION } from '@/lib/wearables/config';
 
 export default function Terms() {
   return (
-    <LegalPageLayout title="Terms of Service" lastUpdated="June 2026">
+    <LegalPageLayout title="Terms of Use" lastUpdated="December 18, 2026">
       <p>
-        These Terms of Service ("Terms") govern your use of the Top 7 mobile and web
-        application ("App") provided by Top 7 ("we", "us", or "our"). By creating an account
-        or using the App, you agree to these Terms.
+        <em>Version {TERMS_VERSION}</em>
+      </p>
+      <p>
+        These Terms of Use ("Terms") govern your access to and use of the Top 7 web and mobile
+        applications ("App"), operated by <strong>{OPERATOR_NAME}</strong> ("Top 7", "we", "us", or
+        "our"). By creating an account or using the App, you agree to these Terms.
       </p>
 
-      <h2>Eligibility</h2>
+      <h2>1. Eligibility &amp; Minors (Ages 13–17)</h2>
       <p>
-        You must be at least 13 years old to use the App. If you are under 18, you must have
-        the consent of a parent or legal guardian. Coaches and administrators are responsible
-        for ensuring their athletes meet these requirements.
+        You must be at least 13 years old to use Top 7. Users under 13 are not permitted. If you
+        are between 13 and 17 years old, your parent or legal guardian must review and accept these
+        Terms on your behalf (and must provide separate, verifiable opt-in consent before any
+        wearable health data is collected or shared). Coaches may not create accounts on behalf of
+        minor athletes.
       </p>
 
-      <h2>Accounts</h2>
+      <h2>2. Training &amp; Wellness Only — Not Medical Advice</h2>
       <p>
-        You are responsible for maintaining the security of your account credentials and for
-        all activity that occurs under your account. You agree to provide accurate information
-        when registering and to keep it up to date.
+        Top 7 is designed exclusively for athletic training organization and general wellness
+        tracking. Top 7 is <strong>not</strong> a medical device, does not provide medical advice,
+        diagnosis, or treatment, and should never be used as a substitute for qualified medical
+        care. Always consult a physician before beginning or changing an exercise program.
       </p>
 
-      <h2>Acceptable Use</h2>
+      <h2>3. Accounts, Team Links &amp; Acceptable Use</h2>
       <ul>
-        <li>Use the App only for lawful training, coaching, and athletic purposes.</li>
-        <li>Do not harass, abuse, or harm other users, including athletes or coaches in your teams.</li>
-        <li>Do not attempt to access data or accounts that do not belong to you.</li>
-        <li>Do not reverse engineer, decompile, or disrupt the App's infrastructure.</li>
-        <li>Do not upload content that is illegal, infringing, or harmful.</li>
+        <li>You are responsible for keeping your login credentials secure and providing accurate account information.</li>
+        <li>Coach-athlete relationships require explicit athlete acceptance; coaches may not silently link athletes without the athlete’s approval.</li>
+        <li>Coaches agree to use shared athlete data solely to adjust training plans, not to export, screenshot, or repost minors’ health metrics, and not to use wearable metrics for team selection, scholarships, or medical decisions.</li>
+        <li>You agree not to attempt unauthorized access, scrape data, interfere with service operation, or violate any applicable law.</li>
       </ul>
 
-      <h2>Coach-Athlete Relationships</h2>
+      <h2>4. Third-Party Wearable Services &amp; Garmin Connect Flow-Down Terms</h2>
       <p>
-        The App facilitates communication between coaches and athletes. Coaches are responsible
-        for the training plans and workouts they assign. Athletes participate voluntarily and
-        should consult a medical professional before beginning any training program. We are not
-        liable for training outcomes or injuries.
+        Connecting a wearable service (such as Garmin Connect, Google Health / Fitbit, Apple Health,
+        or Android Health Connect) is completely optional and subject to separate, revocable opt-in
+        consents described in our{' '}
+        <a href="/health-privacy">Consumer Health Data Privacy Policy</a>.
+      </p>
+      <p>
+        <strong>Garmin Connect Notice:</strong> Garmin Ltd. and its affiliates ("Garmin") are not
+        the operator of Top 7, are not responsible for Top 7’s content, availability, or privacy
+        practices, and make no warranties regarding Top 7. Your use of Garmin Connect remains
+        subject to Garmin’s own terms of use and privacy policy. You may disconnect Garmin Connect
+        and revoke Top 7’s access at any time from Device Sync or your Garmin Connect account
+        settings.
       </p>
 
-      <h2>Device Integrations</h2>
+      <h2>5. Intellectual Property</h2>
       <p>
-        The App may connect to third-party devices and services. You are responsible for
-        reviewing the privacy practices and terms of those providers. We are not responsible
-        for the accuracy or availability of third-party data.
+        The App, its software, branding, and original content are owned by {OPERATOR_NAME} and
+        protected by applicable intellectual property laws. You retain ownership of the training
+        data you submit and grant us a limited license to process it solely to operate the App.
       </p>
 
-      <h2>Intellectual Property</h2>
+      <h2>6. Disclaimers &amp; Limitation of Liability</h2>
       <p>
-        The App, including its design, features, and branding, is the property of Top 7 and is
-        protected by intellectual property laws. Your training data remains yours; you grant us
-        a license to process it as needed to provide the service.
+        THE APP IS PROVIDED "AS IS" AND "AS AVAILABLE" WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR
+        IMPLIED. TO THE MAXIMUM EXTENT PERMITTED BY LAW, {OPERATOR_NAME.toUpperCase()} SHALL NOT BE
+        LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES ARISING
+        FROM YOUR USE OF THE APP.
       </p>
 
-      <h2>Termination</h2>
+      <h2>7. Governing Law &amp; Changes</h2>
       <p>
-        You may delete your account at any time from Account Settings. We may suspend or
-        terminate your account if you violate these Terms or if we believe your activity poses
-        a risk to the App or other users.
+        These Terms are governed by the laws of the State of South Carolina, without regard to
+        conflict-of-law principles. We may update these Terms from time to time; material changes
+        will be posted with an updated version date, and material changes to wearable consent
+        disclosures will require fresh opt-in consent.
       </p>
 
-      <h2>Disclaimers</h2>
+      <h2>8. Contact</h2>
       <p>
-        The App is provided "as is" without warranties of any kind. We do not guarantee that
-        the App will be error-free, secure, or available at all times. Race predictions and
-        analytics are estimates and should not be relied upon as medical or professional advice.
-      </p>
-
-      <h2>Limitation of Liability</h2>
-      <p>
-        To the fullest extent permitted by law, Top 7 shall not be liable for any indirect,
-        incidental, or consequential damages arising from your use of the App, including
-        training-related injuries or data loss.
-      </p>
-
-      <h2>Changes to These Terms</h2>
-      <p>
-        We may update these Terms from time to time. We will notify you of significant changes
-        by posting the updated Terms in the App and updating the "Last updated" date. Continued
-        use of the App after changes constitutes acceptance of the new Terms.
-      </p>
-
-      <h2>Contact</h2>
-      <p>
-        For questions about these Terms, contact us at{' '}
-        <a href="mailto:dan@stratagemims.com">dan@stratagemims.com</a>.
+        <strong>{OPERATOR_NAME}</strong><br />
+        {OPERATOR_ADDRESS}<br />
+        Email: <a href={`mailto:${OPERATOR_CONTACT_EMAIL}`}>{OPERATOR_CONTACT_EMAIL}</a>
       </p>
     </LegalPageLayout>
   );
