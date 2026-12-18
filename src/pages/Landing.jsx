@@ -129,9 +129,10 @@ export default function Landing() {
       <footer className="border-t border-border/60">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 text-xs text-muted-foreground">
           <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
-            <span>© {new Date().getFullYear()} {APP_NAME}</span>
+            <span>© {new Date().getFullYear()} {APP_NAME} · Operated by Stratagem Holdings, LLC</span>
             <div className="flex items-center gap-4">
               <Link to="/privacy" className="hover:text-foreground">Privacy</Link>
+              <Link to="/health-privacy" className="hover:text-foreground">Consumer Health Privacy</Link>
               <Link to="/terms" className="hover:text-foreground">Terms</Link>
               <Link to="/support" className="hover:text-foreground">Support</Link>
             </div>

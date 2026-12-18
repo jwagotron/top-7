@@ -140,34 +140,7 @@ export default function AssignmentSelector({ value, onChange }) {
     }
   };
 
-  // PREVIEW ONLY — simulates athlete accepting invite
-  // Dev-only test helper: never available to coaches in production builds. Real links are
-  // created only when the athlete accepts the invite themselves.
-  const canSimulateAcceptance = import.meta.env.DEV && user?.role === 'admin';
-  const handleSimulateAcceptance = async (inv) => {
-    if (!canSimulateAcceptance) return;
-    try {
-      if (typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) console.log('[Preview] Simulating acceptance for:', inv.athlete_email);
-      // Create active coach-athlete relationship
-      await base44.entities.CoachAthleteRelationship.create({
-        coach_email: user.email,
-        athlete_email: inv.athlete_email,
-        athlete_name: inv.athlete_name || inv.athlete_email.split('@')[0],
-        status: 'active',
-        start_date: new Date().toISOString().split('T')[0],
-      });
-      // Mark invitation as accepted
-      await base44.entities.AthleteInvitation.update(inv.id, {
-        status: 'accepted',
-        accepted_at: new Date().toISOString(),
-      });
-      if (typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) console.log('[Preview] Athlete activated:', inv.athlete_email);
-      qc.invalidateQueries({ queryKey: ['coach-athletes', user?.email] });
-      qc.invalidateQueries({ queryKey: ['pending-invites', user?.email] });
-    } catch (err) {
-      console.error('[Preview] Simulate acceptance failed:', err);
-    }
-  };
+  // Coach-athlete links require explicit athlete acceptance via respondToCoachInvite.
 
   const getDisplayLabel = () => {
     if (value.type === 'all') return 'All Athletes';
@@ -278,10 +251,10 @@ export default function AssignmentSelector({ value, onChange }) {
                 </div>
               ) : null}
 
-              {/* Pending Invites — always visible so coach can manage/activate */}
+              {/* Pending Invites — athlete must accept before link activates */}
               {pendingInvites.length > 0 && (
                 <div className="px-3 pt-2 pb-3 border-t border-border/30 mt-2">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground px-2 mb-1">Pending Invites</p>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground px-2 mb-1">Pending Athlete Acceptance</p>
                   <div className="space-y-1.5">
                     {pendingInvites.map(inv => (
                       <div key={inv.id} className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-muted/20 border border-border/30">
@@ -291,17 +264,9 @@ export default function AssignmentSelector({ value, onChange }) {
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium text-foreground truncate">{inv.athlete_name || inv.athlete_email}</p>
                           <p className="text-xs text-muted-foreground truncate">{inv.athlete_email}</p>
+                          <p className="text-[10px] text-amber-600 dark:text-amber-400">Waiting for athlete to accept</p>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
-                          {canSimulateAcceptance && (
-                          <button
-                            onClick={() => handleSimulateAcceptance(inv)}
-                            title="Preview only: simulate athlete accepting invite"
-                            className="text-[10px] px-2 py-1 rounded-lg border border-secondary/40 bg-secondary/10 text-secondary hover:bg-secondary/20 transition-colors font-medium"
-                          >
-                            Activate ⚡
-                          </button>
-                          )}
                           <button
                             onClick={() => handleCancelInvite(inv.id)}
                             className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"

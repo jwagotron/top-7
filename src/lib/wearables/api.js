@@ -8,8 +8,9 @@
  * directly from the client, so nobody can mark their own guardian consent granted.
  */
 import { base44 } from '@/api/base44Client';
-import { WEARABLES_BACKEND_ENABLED } from './config.js';
+import { WEARABLES_BACKEND_ENABLED, TERMS_VERSION } from './config.js';
 import { normalizeCategories } from './sharing.js';
+import { normalizeRosterCode } from './consent.js';
 
 const PREVIEW = { previewOnly: true };
 
@@ -38,13 +39,17 @@ export async function recordConsent({ kind, action = 'grant', categories, source
   return invoke('recordConsent', { kind, action, categories: normalizeCategories(categories), sources, notice_version: noticeVersion, notice_hash: noticeHash });
 }
 
-export async function requestGuardianReview({ guardianName, guardianEmail }) {
+export async function requestGuardianReview({ guardianName, guardianEmail, rosterCode = '' }) {
   if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, status: 'pending' };
-  return invoke('requestGuardianConsent', { guardian_name: guardianName, guardian_email: guardianEmail });
+  return invoke('requestGuardianConsent', {
+    guardian_name: guardianName,
+    guardian_email: guardianEmail,
+    roster_code: normalizeRosterCode(rosterCode),
+  });
 }
 
 /**
- * Withdraw. kind: 'share' stops coach access; 'collect' also disconnects every watch
+ * Withdraw (athlete). kind: 'share' stops coach access; 'collect' also disconnects every watch
  * service (tokens revoked), stops sync and exports. deleteData queues deletion (45 days).
  */
 export async function withdrawConsent({ kind, deleteData = false }) {
@@ -52,17 +57,78 @@ export async function withdrawConsent({ kind, deleteData = false }) {
   return invoke('revokeConsent', { kind, delete_data: !!deleteData });
 }
 
-/** Public: what the guardian page needs (athlete first name, coach names, status). */
+/**
+ * One-tap guardian withdrawal via the token link in the guardian email.
+ * Cuts coach sharing immediately, revokes Garmin/Google OAuth tokens when kind === 'collect',
+ * and optionally queues 45-day data deletion.
+ */
+export async function withdrawGuardianConsent({ token, kind = 'collect', deleteData = false }) {
+  if (!WEARABLES_BACKEND_ENABLED) {
+    return {
+      ...PREVIEW,
+      status: 'withdrawn',
+      kind,
+      deleteData: !!deleteData,
+      tokensRevoked: kind === 'collect',
+      coachAccessCut: true,
+    };
+  }
+  return invoke('revokeConsent', {
+    token,
+    actor_role: 'guardian',
+    kind,
+    delete_data: !!deleteData,
+  });
+}
+
+/** Public: what the guardian page needs (athlete first name, coach names, status, team roster hint). */
 export async function getGuardianRequest(token) {
-  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, athleteName: 'your athlete', coachNames: [], status: 'pending' };
+  if (!WEARABLES_BACKEND_ENABLED) {
+    return {
+      ...PREVIEW,
+      athleteName: 'your athlete',
+      coachNames: [],
+      teamName: 'Your Cross Country Team',
+      status: 'pending',
+    };
+  }
   return invoke('getGuardianRequest', { token });
 }
 
-export async function confirmGuardianConsent({ token, typedName, decision, collect, share, collectNoticeHash, shareNoticeHash }) {
-  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, status: decision === 'approve' ? 'completed' : 'declined' };
+export async function confirmGuardianConsent({
+  token,
+  typedName,
+  decision,
+  collect,
+  share,
+  collectNoticeHash,
+  shareNoticeHash,
+  rosterCode = '',
+  relationship = 'parent',
+  authorityConfirmed = false,
+  termsAccepted = false,
+  termsVersion = TERMS_VERSION,
+}) {
+  if (!WEARABLES_BACKEND_ENABLED) {
+    return {
+      ...PREVIEW,
+      status: decision === 'approve' ? 'completed' : 'declined',
+      termsAccepted: !!termsAccepted,
+      rosterCodeVerified: !!normalizeRosterCode(rosterCode),
+    };
+  }
   return invoke('confirmGuardianConsent', {
-    token, guardian_typed_name: typedName, decision,
-    collect: normalizeCategories(collect), share: normalizeCategories(share),
-    collect_notice_hash: collectNoticeHash, share_notice_hash: shareNoticeHash,
+    token,
+    guardian_typed_name: typedName,
+    decision,
+    collect: normalizeCategories(collect),
+    share: normalizeCategories(share),
+    collect_notice_hash: collectNoticeHash,
+    share_notice_hash: shareNoticeHash,
+    roster_code: normalizeRosterCode(rosterCode),
+    relationship,
+    authority_confirmed: !!authorityConfirmed,
+    terms_accepted: !!termsAccepted,
+    terms_version: termsVersion,
   });
 }

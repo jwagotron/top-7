@@ -13,6 +13,7 @@ import { withdrawConsent } from '@/lib/wearables/api';
 export default function SharingSettings({ step, collect, share, needs = {}, onWithdrawn, mine = {} }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [alsoDelete, setAlsoDelete] = useState(false); // optional deletion checkbox on withdrawal
   // describeSharing returns {shared, notShared}. (describeCategories returns {on, off}.)
   const c = describeSharing(collect);
   const s = describeSharing(share);
@@ -24,8 +25,8 @@ export default function SharingSettings({ step, collect, share, needs = {}, onWi
       await withdrawConsent({ kind, deleteData });
       onWithdrawn(kind);
       setMsg(kind === 'share' ? 'Sharing stopped. Your coach no longer sees this data.'
-        : deleteData ? 'Collection stopped and deletion requested. It will be completed within 45 days.'
-          : 'Collection stopped and watch services disconnected.');
+        : deleteData ? 'Coach sharing stopped immediately and watch services were marked for immediate disconnection and token revocation. Deletion of previously synced health data was requested and will be completed within 45 days.'
+          : 'Coach sharing stopped immediately and watch services were marked for immediate disconnection and token revocation. Previously synced data stays stored unless you request deletion.');
     } catch (err) {
       setMsg(err?.message || 'Could not update.');
     } finally {
@@ -40,10 +41,15 @@ export default function SharingSettings({ step, collect, share, needs = {}, onWi
         <p><strong>Collected:</strong> {c.shared.length ? c.shared.join(', ') : 'nothing'}{needs.collect?.length ? ' (waiting on consent)' : ''}</p>
         <p><strong>Shared with your coach:</strong> {s.shared.length ? s.shared.join(', ') : 'nothing'}{needs.share?.length ? ' (waiting on consent)' : ''}</p>
         <p className="text-xs text-muted-foreground">GPS location and routes are never collected.</p>
+        <label className="flex items-start gap-2 text-xs cursor-pointer">
+          <input type="checkbox" checked={alsoDelete} onChange={(e) => setAlsoDelete(e.target.checked)} className="mt-0.5" />
+          <span>When I stop collecting, also permanently delete previously synced health data (completed within 45 days; backups purged within 6 months).</span>
+        </label>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" disabled={busy || (!s.shared.length && !mine.share)} onClick={() => withdraw('share')}>Stop sharing with coach</Button>
-          <Button size="sm" variant="outline" disabled={busy || (!c.shared.length && !mine.collect)} onClick={() => withdraw('collect')}>Stop collecting</Button>
-          <Button size="sm" variant="destructive" disabled={busy} onClick={() => withdraw('collect', true)}>Stop and delete my watch data</Button>
+          <Button size="sm" variant={alsoDelete ? 'destructive' : 'outline'} disabled={busy || (!c.shared.length && !mine.collect && !alsoDelete)} onClick={() => withdraw('collect', alsoDelete)}>
+            {alsoDelete ? 'Stop collecting and delete my watch data' : 'Stop collecting'}
+          </Button>
         </div>
         {msg && <p className="text-muted-foreground" role="status">{msg}</p>}
       </CardContent>

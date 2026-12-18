@@ -38,7 +38,7 @@ export default function LegalPageLayout({ title, lastUpdated, children }) {
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Legal</span>
           </div>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 mb-3">{title}</h1>
-          <p className="text-sm text-slate-400 mb-10">Last updated: {lastUpdated}</p>
+          <p className="text-sm text-slate-400 mb-10">{lastUpdated}</p>
 
           <div className="legal-content max-w-none">
             {children}
@@ -60,12 +60,13 @@ export default function LegalPageLayout({ title, lastUpdated, children }) {
             </div>
             <div className="flex items-center gap-5 text-sm">
               <a href="/privacy" className="text-slate-500 hover:text-slate-900 transition-colors">Privacy</a>
+              <a href="/health-privacy" className="text-slate-500 hover:text-slate-900 transition-colors">Consumer Health Privacy</a>
               <a href="/terms" className="text-slate-500 hover:text-slate-900 transition-colors">Terms</a>
               <a href="/support" className="text-slate-500 hover:text-slate-900 transition-colors">Support</a>
               <a href="/delete-account" className="text-slate-500 hover:text-slate-900 transition-colors">Account Deletion</a>
             </div>
           </div>
-          <p className="text-xs text-slate-400 mt-4">Last updated: {lastUpdated}</p>
+          <p className="text-xs text-slate-400 mt-4">Operated by Stratagem Holdings, LLC · 318 Lawtonwood Ln, Roebuck, SC 29376 · {lastUpdated}</p>
         </div>
       </footer>
     </div>
