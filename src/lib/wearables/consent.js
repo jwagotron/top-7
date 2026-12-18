@@ -16,7 +16,7 @@ import { isTestAccount, SYNTHETIC_DATA_ONLY, PILOT_STATES } from './config.js';
 import { normalizeCategories, intersectCategories, CATEGORY_KEYS } from './sharing.js';
 import { eighteenthBirthday } from './age.js';
 
-export const NOTICE_VERSION = '2026-12-06.v3'; // v3: operator named (Stratagem Holdings, LLC)
+export const NOTICE_VERSION = '2026-12-18.v4'; // v4: Garmin/Apple/Google recipients, guardian Terms, roster-code verification, one-tap withdrawal
 export const KINDS = ['collect', 'share'];
 export const ROLES = ['teen', 'guardian', 'adult'];
 export const ACTIONS = ['grant', 'decline', 'revoke'];
@@ -199,4 +199,129 @@ export function canConnectWearable({ ageStatus, residencyState, ledger = [], ema
   const collect = effectiveConsent(ledger, { kind: 'collect', ageStatus, birthDate, now });
   if (collect.needs.length) return { allowed: false, reason: `needs_${collect.needs[0]}`, collect };
   return { allowed: true, reason: 'ok', collect };
+}
+// ---------------------------------------------------------------- guardian verification & one-tap withdrawal (Counsel memo §2.1.5, §2.3, §2.4)
+
+export const GUARDIAN_RELATIONSHIPS = ['parent', 'legal_guardian'];
+const ROSTER_CODE_RE = /^[A-Z0-9]{4,16}$/;
+
+export function normalizeRosterCode(code) {
+  return String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/**
+ * Validate guardian verification fields before recording guardian consent:
+ *  - Relationship must be 'parent' or 'legal_guardian'
+ *  - Attestation confirming parent/legal guardian authority must be checked
+ *  - Team roster invite code must be valid (and match expectedRosterCode when provided)
+ *  - Terms of Use must be explicitly accepted on behalf of the minor (separate from health consent)
+ *  - Typed full name signature must be at least 2 characters
+ */
+export function validateGuardianVerification({
+  rosterCode,
+  expectedRosterCode = null,
+  relationship,
+  authorityConfirmed = false,
+  typedName,
+  termsAccepted = false,
+  termsVersion = '2026-12-18.v1',
+}) {
+  if (!GUARDIAN_RELATIONSHIPS.includes(relationship)) {
+    return { ok: false, error: 'Select your relationship to the athlete (Parent or Legal Guardian).' };
+  }
+  if (!authorityConfirmed) {
+    return { ok: false, error: 'Confirm that you are the parent or legal guardian authorized to consent for this athlete.' };
+  }
+  const normCode = normalizeRosterCode(rosterCode);
+  if (!ROSTER_CODE_RE.test(normCode)) {
+    return { ok: false, error: 'Enter the team roster invite code (4 to 16 letters or numbers) provided by the coach or team.' };
+  }
+  if (expectedRosterCode && !safeEqual(normCode, normalizeRosterCode(expectedRosterCode))) {
+    return { ok: false, error: 'That team roster code does not match this athlete’s team. Check with your athlete or coach.' };
+  }
+  if (!termsAccepted) {
+    return { ok: false, error: 'You must accept the Top 7 Terms of Use on behalf of your athlete to continue.' };
+  }
+  if (!typedName || String(typedName).trim().length < 2) {
+    return { ok: false, error: 'Type your full name to sign.' };
+  }
+  return {
+    ok: true,
+    error: null,
+    verification: {
+      method: 'email_token_plus_roster_code',
+      relationship,
+      authority_confirmed: true,
+      roster_code_verified: true,
+      roster_code_last4: normCode.slice(-4),
+      terms_accepted: true,
+      terms_version: termsVersion,
+      typed_name: String(typedName).trim(),
+    },
+  };
+}
+
+/**
+ * Build a deterministic one-tap guardian withdrawal plan (Counsel memo §2.3).
+ * - kind === 'share': revokes 'share' consent; cuts coach access immediately.
+ * - kind === 'collect': revokes BOTH 'share' and 'collect' consents; cuts coach access
+ *   immediately; marks all connected wearable tokens (Garmin, Google Health, Apple Health,
+ *   Health Connect) for immediate revocation/deregistration; stops sync.
+ * - deleteData === true: also queues a DataDeletionRequest with a 45-day completion deadline.
+ */
+export function buildGuardianWithdrawalPlan({
+  kind = 'collect',
+  deleteData = false,
+  athleteEmail,
+  athleteUserId = null,
+  guardianEmail,
+  noticeHash,
+  now = new Date(),
+  deletionDays = 45,
+}) {
+  if (!KINDS.includes(kind)) throw new Error('Invalid withdrawal kind');
+  if (!athleteEmail) throw new Error('athleteEmail required');
+  if (!guardianEmail) throw new Error('guardianEmail required');
+  if (!noticeHash) throw new Error('noticeHash required');
+
+  const kindsToRevoke = kind === 'collect' ? ['share', 'collect'] : ['share'];
+  const verification = {
+    method: 'one_tap_guardian_withdrawal_link',
+    guardian_email: normEmail(guardianEmail),
+    withdrawn_at: now.toISOString(),
+  };
+
+  const ledgerEntries = kindsToRevoke.map((k) =>
+    buildLedgerEntry({
+      athleteUserId,
+      athleteEmail,
+      actorRole: 'guardian',
+      actorEmail: guardianEmail,
+      kind: k,
+      action: 'revoke',
+      categories: {},
+      noticeHash,
+      guardianVerification: verification,
+      now,
+    })
+  );
+
+  const deadline = new Date(now.getTime() + deletionDays * 24 * 3600 * 1000).toISOString();
+  return {
+    cutCoachSharingImmediately: true,
+    revokeWearableTokens: kind === 'collect',
+    providersToRevoke: kind === 'collect' ? ['garmin', 'google_health', 'apple_health', 'health_connect'] : [],
+    ledgerEntries,
+    deletionRequest: deleteData
+      ? {
+          athlete_email: normEmail(athleteEmail),
+          requested_by_role: 'guardian',
+          requested_by_email: normEmail(guardianEmail),
+          status: 'queued',
+          requested_at: now.toISOString(),
+          due_by: deadline,
+          backup_purge_months: 6,
+        }
+      : null,
+  };
 }
