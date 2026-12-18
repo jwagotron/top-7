@@ -135,10 +135,10 @@ export default function GarminConnect() {
           <CardHeader><CardTitle className="text-base">How watch sync &amp; consent works</CardTitle></CardHeader>
           <CardContent className="space-y-2 text-xs text-muted-foreground">
             <p>
-              Operated by <strong>{OPERATOR_NAME}</strong>. Watch sync requires two separate opt-in consents: one to collect data from connected services (<strong>Garmin Connect, Google Health / Fitbit, Apple Health, and Android Health Connect</strong>) and a second, separate choice to share any category with your coach.
+              Operated by <strong>{OPERATOR_NAME}</strong>. Watch sync requires two separate opt-in consents: one to collect data from connected sources (<strong>Garmin Connect, Google Health / Fitbit, Apple Health, and Android Health Connect</strong> — these are where watch data comes from; Top 7 does not send data back to them) and a second, separate choice to share any category with your coach.
             </p>
             <p>
-              <strong>Nothing is shared with coaches by default.</strong> <strong>GPS location and routes are never collected or shared.</strong> Athletes under 18 require both teen and verified parent/guardian consent (with one-tap withdrawal at any time).
+              <strong>Nothing is shared with coaches by default.</strong> <strong>GPS location and routes are never collected or shared.</strong> Athletes under 18 require both teen and verified parent/guardian consent. Either can withdraw in one tap at any time: withdrawal immediately stops coach sharing and marks connected watch services for immediate disconnection and token revocation. Permanently deleting previously synced health data is optional (a checkbox on withdrawal or a separate deletion request) and is completed within 45 days; backups are purged within 6 months.
             </p>
             <p>{GOOGLE_LIMITED_USE}</p>
             <p className="flex flex-wrap gap-3 pt-1">
