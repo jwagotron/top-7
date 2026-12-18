@@ -40,16 +40,9 @@
   ],
   "rls": {
     "create": {
-      "$or": [
-        {
-          "data.coach_email": "{{user.email}}"
-        },
-        {
-          "user_condition": {
-            "role": "admin"
-          }
-        }
-      ]
+      "user_condition": {
+        "role": "admin"
+      }
     },
     "read": {
       "$or": [
@@ -82,6 +75,9 @@
       "$or": [
         {
           "data.coach_email": "{{user.email}}"
+        },
+        {
+          "data.athlete_email": "{{user.email}}"
         },
         {
           "user_condition": {
