@@ -5,7 +5,7 @@ import { GOOGLE_LIMITED_USE } from '@/lib/wearables/consentText';
 
 export default function HealthPrivacy() {
   return (
-    <LegalPageLayout title="Consumer Health Data Privacy Policy" lastUpdated="December 18, 2026">
+    <LegalPageLayout title="Consumer Health Data Privacy Policy" lastUpdated="Effective upon publication — December 2026">
       <p>
         This Consumer Health Data Privacy Policy supplements the{' '}
         <a href="/privacy">Top 7 Privacy Policy</a> and applies to wearable, fitness, and wellness
@@ -60,10 +60,16 @@ export default function HealthPrivacy() {
         consent (and for minors ages 13–17, both the athlete and the verified parent or guardian
         must agree; the more protective choice always wins).
       </p>
+      <p>
+        Garmin Connect (Garmin Ltd.), Google Health / Fitbit and Android Health Connect (Google LLC),
+        and Apple Health (Apple Inc.) are <strong>sources</strong> we read from (see Section 2), not
+        recipients: Top 7 does not send your health data back to them. If a future feature ever sent
+        workouts to your Garmin device, Garmin would become a recipient only after a separate,
+        express consent.
+      </p>
       <ul>
         <li><strong>Your team’s coach(es):</strong> only the specific categories you explicitly choose to share, viewable in-app for training adjustments only. Bulk export of minors’ health metrics is disabled.</li>
-        <li><strong>Connected wearable platforms:</strong> Garmin Connect (Garmin Ltd.), Google Health / Android Health Connect (Google LLC), and Apple Health (Apple Inc.) receive authorized API or on-device requests needed to sync data (and, if workout push is ever enabled with your consent, assigned workouts sent to Garmin Connect).</li>
-        <li><strong>Contracted service processors:</strong> Base44 (app hosting and database infrastructure) and transactional email delivery providers, bound by written processor obligations prohibiting use of your data for their own purposes.</li>
+        <li><strong>Contracted infrastructure processors:</strong> Base44 (app hosting and database) and a transactional email provider, bound by written processor obligations prohibiting use of your data for their own purposes.</li>
       </ul>
 
       <h2>5. Google Health API Limited Use Statement</h2>
@@ -89,9 +95,9 @@ export default function HealthPrivacy() {
 
       <h2>7. Your Rights: Withdraw, Access, Delete, and Appeal</h2>
       <ul>
-        <li><strong>Right to withdraw consent:</strong> Stop coach sharing (cuts coach access immediately) or stop collection (immediately revokes Garmin/Google OAuth tokens and disconnects watch services) in one tap from Device Sync or the guardian withdrawal link.</li>
+        <li><strong>Right to withdraw consent:</strong> Withdraw in one tap from Device Sync or the guardian withdrawal link. Withdrawing immediately stops coach sharing and marks connected watch services (Garmin Connect, Google Health, Apple Health, Android Health Connect) for immediate disconnection, deregistration and token revocation.</li>
         <li><strong>Right to confirm and access:</strong> Request confirmation of what Consumer Health Data we hold and obtain a copy.</li>
-        <li><strong>Right to delete:</strong> Request deletion in-app or by email. We complete deletion within <strong>{DELETION_SLA_DAYS} days</strong> (and purge backups within <strong>{BACKUP_PURGE_MONTHS} months</strong>), and notify our processors and third parties as required by law.</li>
+        <li><strong>Right to delete:</strong> Permanent deletion of previously synced health data is optional and separate from withdrawal: choose it with a checkbox when you withdraw, or send a separate deletion request in-app or by email. We complete deletion within <strong>{DELETION_SLA_DAYS} days</strong> (and purge backups within <strong>{BACKUP_PURGE_MONTHS} months</strong>), and notify our processors as required by law.</li>
         <li><strong>Right to appeal:</strong> If we deny a privacy request, you may appeal by emailing{' '}
           <a href={`mailto:${OPERATOR_CONTACT_EMAIL}`}>{OPERATOR_CONTACT_EMAIL}</a> with "Privacy Appeal"
           in the subject line. We will respond in writing within 45 days. If your appeal is denied,
