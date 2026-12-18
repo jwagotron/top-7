@@ -55,19 +55,22 @@ test('feature flags stay safe (backend off, synthetic only) and operator details
   assert.equal(OPERATOR_CONTACT_EMAIL, 'dan@stratagemims.com');
   assert.equal(DELETION_SLA_DAYS, 45);
   assert.equal(BACKUP_PURGE_MONTHS, 6);
-  assert.equal(NOTICE_VERSION, '2026-12-18.v4');
+  assert.equal(NOTICE_VERSION, '2026-12-18.v5');
 });
 
-test('consent notices explicitly list Garmin, Apple Health, and Google Health Connect as recipients and include Google Limited Use', () => {
+test('consent notices describe Garmin, Apple Health, and Google Health Connect as sources (not recipients) and include Google Limited Use', () => {
   const cTeen = collectNotice('teen');
   const cGuardian = collectNotice('guardian');
   const sGuardian = shareNotice('guardian', ['Coach Dan']);
 
   for (const n of [cTeen, cGuardian]) {
-    assert.match(n.recipients, /Garmin Connect/i);
-    assert.match(n.recipients, /Google Health/i);
-    assert.match(n.recipients, /Health Connect/i);
-    assert.match(n.recipients, /Apple Health/i);
+    // Watch platforms are sources, listed as sources and named in the recipients line only to say they are NOT recipients.
+    assert.match(n.sources, /Garmin Connect/i);
+    assert.match(n.sources, /Apple Health/i);
+    assert.match(n.sources, /Health Connect/i);
+    assert.match(n.recipients, /sources we read from, not recipients/i);
+    assert.match(n.recipients, /contracted infrastructure processors/i);
+    assert.doesNotMatch(n.recipients, /Data recipients involved in watch sync are/i);
     assert.match(n.whoIsAsking, /Stratagem Holdings, LLC/);
     assert.match(n.whoIsAsking, /318 Lawtonwood Ln/);
     assert.ok(n.footer.includes(GOOGLE_LIMITED_USE));
@@ -76,9 +79,8 @@ test('consent notices explicitly list Garmin, Apple Health, and Google Health Co
 
   assert.match(sGuardian.recipients, /Coach Dan/);
   assert.match(sGuardian.categoriesIntro, /Nothing is shared by default/i);
-  assert.ok(DATA_RECIPIENTS.some((r) => r.key === 'garmin'));
-  assert.ok(DATA_RECIPIENTS.some((r) => r.key === 'google_health'));
-  assert.ok(DATA_RECIPIENTS.some((r) => r.key === 'apple_health'));
+  assert.deepEqual(DATA_RECIPIENTS.map((r) => r.key).sort(), ['coach', 'processors']);
+  assert.match(sGuardian.recipients, /not recipients/i);
   assert.match(GUARDIAN_TERMS_SUMMARY, /Garmin Connect/i);
 });
 
@@ -291,4 +293,55 @@ test('coach-athlete invite acceptance requires the invited athlete and blocks un
   const trDecline = buildCoachInviteTransition({ invitation: inv, decision: 'decline' });
   assert.equal(trDecline.invitationPatch.status, 'canceled');
   assert.equal(trDecline.relationshipToCreate, null);
+});
+// ---------- Counsel RC2 review fixes (Dec 18, 2026) ----------
+import { readFileSync } from 'node:fs';
+import { DATA_SOURCES, WITHDRAWAL_STATEMENT, DELETION_STATEMENT } from '../../lib/wearables/consentText.js';
+
+const readSrc = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+
+test('counsel: withdrawal wording separates immediate stop from optional 45-day deletion', async () => {
+  assert.match(WITHDRAWAL_STATEMENT, /immediately stops coach sharing/i);
+  assert.match(WITHDRAWAL_STATEMENT, /immediate disconnection, deregistration and token revocation/i);
+  assert.match(DELETION_STATEMENT, /optional/i);
+  assert.match(DELETION_STATEMENT, /checkbox/i);
+  assert.match(DELETION_STATEMENT, /45 days/);
+  assert.match(DELETION_STATEMENT, /6 months/);
+  for (const aud of ['teen', 'guardian', 'adult']) {
+    const c = collectNotice(aud);
+    assert.ok(c.withdraw.includes(WITHDRAWAL_STATEMENT));
+    assert.ok(c.withdraw.includes(DELETION_STATEMENT));
+  }
+  const mail = buildGuardianEmail({ guardianName: 'Jane Runner', athleteName: 'Sam', confirmUrl: 'https://top-7.app/guardian-consent?token=abc123' });
+  assert.match(mail.body, /deletion checkbox/i);
+  assert.match(mail.body, /optional/i);
+  assert.ok(DATA_SOURCES.some((s) => s.key === 'garmin'));
+
+  // Withdrawal without the deletion checkbox creates no deletion request; with it, deletion is due within 45 days.
+  const hash = await noticeHash('collect', 'guardian');
+  const noDelete = buildGuardianWithdrawalPlan({ kind: 'collect', deleteData: false, athleteEmail: ATHLETE, guardianEmail: GUARDIAN, noticeHash: hash });
+  assert.equal(noDelete.deletionRequest, null);
+  assert.equal(noDelete.cutCoachSharingImmediately, true);
+  assert.equal(noDelete.revokeWearableTokens, true);
+});
+
+test('counsel: public legal pages avoid unverified security claims, placeholders, and recipient mislabeling', () => {
+  for (const rel of ['../../pages/Privacy.jsx', '../../pages/HealthPrivacy.jsx', '../../pages/Terms.jsx', '../../pages/Support.jsx']) {
+    const src = readSrc(rel);
+    assert.doesNotMatch(src, /encryption in transit and at rest/i, rel);
+    assert.doesNotMatch(src, /AES-GCM/i, rel);
+    assert.doesNotMatch(src, /recommended pre-launch alias/i, rel);
+    assert.doesNotMatch(src, /\[(Spartanburg County|provider|date|Operator address)\]/, rel);
+  }
+  const privacy = readSrc('../../pages/Privacy.jsx');
+  assert.match(privacy, /HTTPS\/TLS encryption in transit and role-based access controls/);
+  assert.match(privacy, /pending written\s+confirmation from Base44/);
+  assert.match(privacy, /Effective upon publication — December 2026/);
+  assert.match(privacy, /<h2>Sources of Wearable Data<\/h2>/);
+  const health = readSrc('../../pages/HealthPrivacy.jsx');
+  assert.match(health, /not\s+recipients/);
+  assert.doesNotMatch(health, /Connected wearable platforms:/);
+  const guardian = readSrc('../../pages/GuardianConfirm.jsx');
+  assert.match(guardian, /type="checkbox"/);
+  assert.doesNotMatch(guardian, /Stop collecting &amp; delete data \(45 days\)/);
 });
