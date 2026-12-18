@@ -37,6 +37,7 @@ export default function GuardianConfirm() {
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [typedName, setTypedName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [alsoDelete, setAlsoDelete] = useState(false); // optional deletion checkbox on withdrawal
   const [result, setResult] = useState(null); // { kind, status, previewOnly, message }
   const [error, setError] = useState('');
 
@@ -115,12 +116,12 @@ export default function GuardianConfirm() {
           : 'Coach sharing has been stopped immediately. Coaches can no longer see your athlete’s wearable data.';
       } else if (deleteData) {
         msg = isPreview
-          ? `Preview complete: collection and coach sharing would stop immediately, Garmin/Google tokens would be marked for revocation, and deletion would be queued for completion within ${DELETION_SLA_DAYS} days. Nothing was written while in preview mode.`
-          : `Collection and coach sharing stopped immediately, connected watch tokens have been queued for revocation, and your deletion request is scheduled to complete within ${DELETION_SLA_DAYS} days.`;
+          ? `Preview complete: coach sharing would stop immediately and connected watch services would be marked for immediate disconnection and token revocation, and deletion of previously synced health data would be requested (completed within ${DELETION_SLA_DAYS} days). Nothing was written while in preview mode.`
+          : `Coach sharing stopped immediately and connected watch services were marked for immediate disconnection and token revocation. Your deletion request for previously synced health data will be completed within ${DELETION_SLA_DAYS} days.`;
       } else {
         msg = isPreview
-          ? 'Preview complete: collection and coach sharing would stop immediately and connected watch tokens (Garmin, Google Health, Apple Health, Health Connect) would be marked for revocation. Nothing was written while in preview mode.'
-          : 'Collection and coach sharing stopped immediately, and connected watch services have been disconnected and tokens marked for revocation.';
+          ? 'Preview complete: coach sharing would stop immediately and connected watch services (Garmin Connect, Google Health, Apple Health, Health Connect) would be marked for immediate disconnection and token revocation. Previously synced data would stay stored unless deletion was requested. Nothing was written while in preview mode.'
+          : 'Coach sharing stopped immediately, and connected watch services were marked for immediate disconnection and token revocation. Previously synced data stays stored unless you request deletion.';
       }
       setResult({ kind: 'withdraw', status: 'withdrawn', previewOnly: isPreview, message: msg });
     } catch (err) {
@@ -214,18 +215,24 @@ export default function GuardianConfirm() {
             </p>
             <ul className="list-disc pl-5 text-xs text-muted-foreground space-y-1">
               <li><strong>Stop sharing with coach:</strong> cuts coach visibility to wearable data immediately.</li>
-              <li><strong>Stop collecting &amp; revoke tokens:</strong> stops all watch sync, cuts coach sharing immediately, and marks Garmin Connect, Google Health / Health Connect, and Apple Health tokens for revocation.</li>
-              <li><strong>Stop &amp; delete data:</strong> does all of the above and queues deletion of collected wearable data within {DELETION_SLA_DAYS} days (backups purged within 6 months).</li>
+              <li><strong>Stop collecting:</strong> immediately stops coach sharing and stops all watch sync, and marks Garmin Connect, Google Health / Health Connect, and Apple Health for immediate disconnection, deregistration and token revocation. Data already synced stays stored unless you also ask us to delete it.</li>
+              <li><strong>Optional deletion:</strong> tick the checkbox below when you withdraw, or send a separate deletion request, to permanently delete previously synced health data within {DELETION_SLA_DAYS} days (backups purged within 6 months).</li>
             </ul>
+            <label className="flex items-start gap-2.5 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={alsoDelete}
+                onChange={(e) => setAlsoDelete(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>Also permanently delete previously synced health data (completed within {DELETION_SLA_DAYS} days; backups purged within 6 months).</span>
+            </label>
             <div className="flex flex-wrap gap-2 pt-2">
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => handleOneTapWithdraw('share', false)}>
+              <Button size="sm" variant="outline" disabled={busy || alsoDelete} onClick={() => handleOneTapWithdraw('share', false)}>
                 Stop sharing with coach immediately
               </Button>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => handleOneTapWithdraw('collect', false)}>
-                Stop collecting &amp; revoke watch tokens
-              </Button>
-              <Button size="sm" variant="destructive" disabled={busy} onClick={() => handleOneTapWithdraw('collect', true)}>
-                Stop collecting &amp; delete data (45 days)
+              <Button size="sm" variant={alsoDelete ? 'destructive' : 'outline'} disabled={busy} onClick={() => handleOneTapWithdraw('collect', alsoDelete)}>
+                {alsoDelete ? 'Withdraw (stop collecting) and delete data' : 'Withdraw: stop collecting and disconnect watch services'}
               </Button>
             </div>
           </CardContent>
