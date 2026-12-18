@@ -16,7 +16,7 @@ import { isTestAccount, SYNTHETIC_DATA_ONLY, PILOT_STATES } from './config.js';
 import { normalizeCategories, intersectCategories, CATEGORY_KEYS } from './sharing.js';
 import { eighteenthBirthday } from './age.js';
 
-export const NOTICE_VERSION = '2026-12-18.v4'; // v4: Garmin/Apple/Google recipients, guardian Terms, roster-code verification, one-tap withdrawal
+export const NOTICE_VERSION = '2026-12-18.v5'; // v5: Counsel fixes: watch platforms described as sources, not recipients; withdrawal vs optional 45-day deletion wording
 export const KINDS = ['collect', 'share'];
 export const ROLES = ['teen', 'guardian', 'adult'];
 export const ACTIONS = ['grant', 'decline', 'revoke'];
