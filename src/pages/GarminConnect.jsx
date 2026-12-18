@@ -16,7 +16,8 @@ import PreviewBanner from '@/components/wearables/PreviewBanner';
 import { buildLedgerEntry, canConnectWearable, effectiveConsent, NOTICE_VERSION } from '@/lib/wearables/consent';
 import { noticeHash } from '@/lib/wearables/consentText';
 import { getMyWearableStatus, recordConsent } from '@/lib/wearables/api';
-import { WEARABLES_BACKEND_ENABLED } from '@/lib/wearables/config';
+import { WEARABLES_BACKEND_ENABLED, OPERATOR_NAME } from '@/lib/wearables/config';
+import { GOOGLE_LIMITED_USE } from '@/lib/wearables/consentText';
 import { displayName } from '@/lib/displayName';
 
 const SOURCES = ['garmin', 'google_health', 'apple_health', 'health_connect'];
@@ -129,6 +130,24 @@ export default function GarminConnect() {
           <PreviewBanner>Preview: you can try the steps below, but nothing is saved and no emails are sent.</PreviewBanner>
         )}
         {statusError && <p className="text-sm text-destructive" role="alert">{statusError}</p>}
+
+        <Card>
+          <CardHeader><CardTitle className="text-base">How watch sync &amp; consent works</CardTitle></CardHeader>
+          <CardContent className="space-y-2 text-xs text-muted-foreground">
+            <p>
+              Operated by <strong>{OPERATOR_NAME}</strong>. Watch sync requires two separate opt-in consents: one to collect data from connected services (<strong>Garmin Connect, Google Health / Fitbit, Apple Health, and Android Health Connect</strong>) and a second, separate choice to share any category with your coach.
+            </p>
+            <p>
+              <strong>Nothing is shared with coaches by default.</strong> <strong>GPS location and routes are never collected or shared.</strong> Athletes under 18 require both teen and verified parent/guardian consent (with one-tap withdrawal at any time).
+            </p>
+            <p>{GOOGLE_LIMITED_USE}</p>
+            <p className="flex flex-wrap gap-3 pt-1">
+              <a href="/health-privacy" className="underline text-foreground">Consumer Health Data Privacy Policy</a>
+              <a href="/privacy" className="underline text-foreground">Privacy Policy</a>
+              <a href="/terms" className="underline text-foreground">Terms of Use</a>
+            </p>
+          </CardContent>
+        </Card>
 
         {isCoach ? (
           <Card>
