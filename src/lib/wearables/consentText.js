@@ -18,21 +18,18 @@ export const SOURCES = [
   { key: 'manual', label: 'Files or entries you add yourself' },
 ];
 
+/**
+ * Data SOURCES: where watch and health data comes from. Top 7 reads from these services and
+ * does not send your data back to them. They are not recipients.
+ */
+export const DATA_SOURCES = SOURCES;
+
+/** Data RECIPIENTS: who may receive collected data. */
 export const DATA_RECIPIENTS = [
   {
-    key: 'garmin',
-    name: 'Garmin Connect (Garmin Ltd.)',
-    role: 'Connected wearable platform — receives authorized API requests and, if workout sync is enabled, assigned training workouts pushed to your Garmin device.',
-  },
-  {
-    key: 'google_health',
-    name: 'Google Health & Android Health Connect (Google LLC)',
-    role: 'Connected wearable/health platform — receives authorized read requests for the categories you select, subject to Google Health API Limited Use.',
-  },
-  {
-    key: 'apple_health',
-    name: 'Apple Health (Apple Inc.)',
-    role: 'On-device health platform (iOS app) — reads only the categories you authorize; health data is never written to iCloud by Top 7.',
+    key: 'coach',
+    name: "Your team's coach(es)",
+    role: 'Only the categories you (and, if you are under 18, your parent or guardian) explicitly choose to share in the separate sharing consent. Nothing by default.',
   },
   {
     key: 'processors',
@@ -40,6 +37,12 @@ export const DATA_RECIPIENTS = [
     role: 'Process data strictly on our behalf under written data-processing obligations; may not use it for their own purposes.',
   },
 ];
+
+/** Consistent withdrawal and deletion wording (Counsel review, Dec 18 2026). */
+export const WITHDRAWAL_STATEMENT =
+  'Withdrawing immediately stops coach sharing and marks connected watch services (Garmin Connect, Google Health, Apple Health, Android Health Connect) for immediate disconnection, deregistration and token revocation.';
+export const DELETION_STATEMENT =
+  `Permanent deletion of previously synced health data is optional: you can choose it with a checkbox when you withdraw, or send a separate deletion request. Deletion is completed within ${DELETION_SLA_DAYS} days, and backups are purged within ${BACKUP_PURGE_MONTHS} months.`;
 
 export const GOOGLE_LIMITED_USE =
   'The use of information received from Google Health API and/or Developer Tools will adhere to the Google Health API Developer and User Data Policy, including the Limited Use requirements.';
@@ -73,8 +76,8 @@ export function collectNotice(audience) {
     notCollected: NOT_COLLECTED.map((x) => `${x}: never collected.`),
     sources: `From the services ${you} connect: ${SOURCES.map((s) => s.label).join(', ')}.`,
     purposes: `To log ${your} workouts automatically, match them to the plan the coach assigned, and show ${your} own progress. Nothing else. Any new use requires a new consent.`,
-    recipients: `Collecting does NOT share anything with your coach (sharing is a separate choice on the next screen). Data recipients involved in watch sync are: Garmin Connect (Garmin Ltd.), Google Health / Android Health Connect (Google LLC), Apple Health (Apple Inc.), and our contracted infrastructure processors (Base44 app hosting and email delivery).`,
-    withdraw: `You can withdraw in one tap at any time from Device Sync (or, for parents/guardians, via the one-tap withdrawal link in your email). Withdrawing stops collection right away, revokes Garmin/Google OAuth tokens and disconnects watch services, and you can request deletion (completed within ${DELETION_SLA_DAYS} days; backups purged within ${BACKUP_PURGE_MONTHS} months).`,
+    recipients: `Collecting does NOT share anything with your coach (sharing is a separate choice on the next screen). The only recipients of collected data are our contracted infrastructure processors (Base44 app hosting and a transactional email provider), which process it only to run Top 7 for us. Garmin Connect, Google Health, Apple Health and Android Health Connect are sources we read from, not recipients: Top 7 does not send your data back to them.`,
+    withdraw: `You can withdraw in one tap at any time from Device Sync (or, for parents/guardians, via the one-tap withdrawal link in your email). ${WITHDRAWAL_STATEMENT} ${DELETION_STATEMENT}`,
     footer: [...COMMON_FOOTER, GOOGLE_LIMITED_USE],
   };
 }
@@ -92,8 +95,8 @@ export function shareNotice(audience, coachNames = []) {
     categories: categoryLines(),
     notCollected: NOT_COLLECTED.map((x) => `${x}: never collected, so never shared.`),
     purposes: `So the coach can review ${your} training against the plan and adjust it. Coaches agree not to export, screenshot or repost this data and not to use it for team selection, scholarships or medical decisions.`,
-    recipients: `Sharing recipients: ${coaches} (coach-only view inside Top 7; bulk export of minors' health metrics is disabled). Watch platforms (Garmin Connect, Google Health / Health Connect, Apple Health) do not receive coach notes. No data is shared with advertisers, recruiters, or data brokers.`,
-    withdraw: 'You can stop sharing with your coach in one tap at any time from Device Sync (or via your guardian one-tap withdrawal link). Coach access ends immediately.',
+    recipients: `Sharing recipients: only ${coaches} (coach-only view inside Top 7; bulk export of minors' health metrics is disabled), plus our contracted infrastructure processors (Base44 app hosting and a transactional email provider), which process data only to run Top 7. Garmin Connect, Google Health / Health Connect and Apple Health are sources we read from, not recipients: Top 7 does not send your data back to them. No data is shared with advertisers, recruiters, or data brokers.`,
+    withdraw: `You can stop sharing with your coach in one tap at any time from Device Sync (or via your guardian one-tap withdrawal link). Coach access ends immediately, and stopping sharing does not by itself delete data already collected. ${DELETION_STATEMENT}`,
     footer: [...COMMON_FOOTER, GOOGLE_LIMITED_USE],
   };
 }
