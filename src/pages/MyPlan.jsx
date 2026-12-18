@@ -5,6 +5,7 @@ import { useRole } from '@/lib/RoleContext';
 import { useAssignedPlan } from '@/hooks/useAssignedPlan';
 import { useCompletions } from '@/hooks/useCompletions';
 import TopBar from '@/components/layout/TopBar';
+import CoachInvitationsCard from '@/components/profile/CoachInvitationsCard';
 import TodayWorkout from '@/components/myplan/TodayWorkout';
 import WeeklySchedule from '@/components/myplan/WeeklySchedule';
 import PlanProgress from '@/components/myplan/PlanProgress';
@@ -104,6 +105,9 @@ export default function MyPlan() {
     return (
       <div className="min-h-screen bg-background">
         <TopBar title="My Plan" />
+        <div className="max-w-2xl mx-auto px-4 lg:px-6 pt-5">
+          <CoachInvitationsCard />
+        </div>
         <div className="flex flex-col items-center justify-center min-h-[60vh] px-6 gap-5 text-center">
           <div className="w-20 h-20 rounded-3xl bg-muted/60 flex items-center justify-center">
             <ClipboardList className="w-10 h-10 text-muted-foreground/30" />
@@ -129,6 +133,7 @@ export default function MyPlan() {
       <TopBar title="My Plan" />
 
       <div className="max-w-2xl mx-auto px-4 lg:px-6 pt-5 pb-28 lg:pb-10 space-y-7">
+        <CoachInvitationsCard />
 
         {/* Plan overview — only shown when a formal plan is assigned */}
         {activePlan && sc && <div className="rounded-2xl bg-card border border-border/30 shadow-sm overflow-hidden">
