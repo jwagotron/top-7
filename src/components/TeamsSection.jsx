@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import CoachInvitationsCard from '@/components/profile/CoachInvitationsCard';
 import { useAuth } from '@/lib/AuthContext';
 import { useRole } from '@/lib/RoleContext';
 import { useQuery } from '@tanstack/react-query';
@@ -180,6 +181,10 @@ export default function TeamsSection() {
           )}
         </CardContent>
       </Card>
+
+      <div className="mt-4">
+        <CoachInvitationsCard />
+      </div>
 
       <JoinTeamModal
         open={showJoinModal}
