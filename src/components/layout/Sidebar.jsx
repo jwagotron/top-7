@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { useRole } from '@/lib/RoleContext';
 import { useAuth } from '@/lib/AuthContext';
 import { SIDEBAR_MENU } from '@/lib/roleConfig';
+import { displayName } from '@/lib/displayName';
 
 function NavLink({ path, label, icon: Icon, collapsed, isActive }) {
   return (
@@ -150,6 +151,28 @@ export default function Sidebar({ collapsed, onToggle }) {
           isLast={true}
         />
       </nav>
+
+      {/* Signed-in user (desktop) - same name rule as the mobile drawer */}
+      {user && (
+        <div className={cn("pb-2", collapsed ? "px-2" : "px-3")}>
+          <Link
+            to="/profile"
+            data-testid="sidebar-user"
+            title={displayName(user) || 'User'}
+            className={cn("flex items-center gap-3 rounded-lg hover:bg-sidebar-accent transition-all duration-150", collapsed ? "justify-center p-2" : "px-3 py-2.5")}
+          >
+            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-sidebar-primary/60 to-sidebar-primary flex items-center justify-center shrink-0 text-white font-bold text-xs">
+              {(displayName(user) || 'U').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase()}
+            </div>
+            {!collapsed && (
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-sidebar-foreground truncate leading-tight">{displayName(user) || 'User'}</p>
+                <p className="text-xs text-sidebar-foreground/45 truncate">{user.email}</p>
+              </div>
+            )}
+          </Link>
+        </div>
+      )}
 
       {/* Admin Panel Button — only visible to real admins */}
       {isAdmin && (
