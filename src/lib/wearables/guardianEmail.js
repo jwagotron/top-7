@@ -28,7 +28,7 @@ export function buildGuardianEmail({
     '',
     'On the review page you will see exactly what could be collected, verify your athlete’s team roster code, and choose separately:',
     '  1. What Top 7 may collect from the watch,',
-    '  2. What, if anything, the coach may see (nothing is shared with the coach by default), and',
+    '  2. What, if anything, the coach may see. Nothing is shared with the coach unless you both choose it, and',
     '  3. Accept the Top 7 Terms of Use on behalf of your athlete.',
     'GPS location and routes are never collected.',
     ...(rosterCodeHint ? ['', `Have your athlete’s team roster code ready (hint: ends in ${String(rosterCodeHint).slice(-4)}).`,] : []),
