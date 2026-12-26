@@ -51,6 +51,7 @@ export default function HealthPrivacy() {
         Consumer Health Data, we do <strong>not</strong> use it for targeted advertising or
         profiling, and we do <strong>not</strong> share it with data brokers or recruiters. Any new
         purpose requires a new, separate opt-in consent.
+       Top 7 does <strong>not</strong> send Garmin Connect data or other wearable data to third-party AI services for processing, and <strong>Garmin data (and all Consumer Health Data) will never be used to train, fine-tune, or improve AI or machine-learning models.</strong>
       </p>
 
       <h2>4. Recipients and Coach Sharing (Separate Consent Required)</h2>
