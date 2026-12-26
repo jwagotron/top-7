@@ -1,0 +1,454 @@
+/**
+ * Garmin Connect Developer Program — OAuth 2.0 PKCE + Push Webhook helpers.
+ *
+ * Implements Garmin's OAuth 2.0 PKCE Specification (v9) and Counsel's Dec 6, 2026
+ * privacy guardrails:
+ * - Backend-only token exchange & refresh (Garmin has no secretless/public flow).
+ * - S256 PKCE code challenge (43-128 char verifier, base64url(SHA-256(verifier))).
+ * - Token expiration safety buffer of 600s (per Garmin spec recommendation).
+ * - User deregistration via DELETE /partner-gateway/rest/user/registration.
+ * - Strict GPS/location/route stripping on all Activity & Health push summaries.
+ * - Feature-flag gating: WEARABLES_BACKEND_ENABLED (false) & SYNTHETIC_DATA_ONLY (true).
+ *
+ * Pure ES module using standard Web Crypto APIs — runs in both Deno server functions
+ * and Node.js unit tests without runtime-specific dependencies.
+ */
+
+import { WEARABLES_BACKEND_ENABLED, SYNTHETIC_DATA_ONLY, isTestAccount } from './config.js';
+import { normalizeGarminActivity } from './normalize.js';
+import { stripForbidden } from './sharing.js';
+
+export const GARMIN_AUTH_URL = 'https://connect.garmin.com/oauth2Confirm';
+export const GARMIN_TOKEN_URL = 'https://diauth.garmin.com/di-oauth2-service/oauth/token';
+export const GARMIN_USER_ID_URL = 'https://apis.garmin.com/partner-gateway/rest/user/id';
+export const GARMIN_PERMISSIONS_URL = 'https://apis.garmin.com/partner-gateway/rest/user/permissions';
+export const GARMIN_DEREGISTER_URL = 'https://apis.garmin.com/partner-gateway/rest/user/registration';
+
+export const GARMIN_PKCE_METHOD = 'S256';
+export const GARMIN_DEFAULT_REDIRECT_URI = 'https://top-7.app/garmin';
+export const GARMIN_TOKEN_EXPIRY_BUFFER_SEC = 600;
+export const GARMIN_ACCESS_TOKEN_LIFETIME_SEC = 86400;
+export const GARMIN_REFRESH_TOKEN_LIFETIME_SEC = 7775998;
+export const GARMIN_PKCE_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+export const GARMIN_SUPPORTED_PERMISSIONS = ['ACTIVITY_EXPORT', 'HEALTH_EXPORT'];
+
+const PKCE_CHARSET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+
+const FORBIDDEN_LOCATION_KEY_RE =
+  /(lat|lng|lon|gps|route|polyline|coord|geo|location|position|sample|trackpoint|waypoint|map)/i;
+
+// ---------- Base64 / Base64URL helpers (Web-standard, no Node Buffer) ----------
+
+export function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+export function base64ToBytes(b64) {
+  const binary = atob(String(b64));
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+export function bytesToBase64Url(bytes) {
+  return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+// ---------- Feature-flag & synthetic-account guard ----------
+
+/**
+ * Enforces Top 7's standing privacy guardrails before any Garmin OAuth or webhook action.
+ * Never bypasses WEARABLES_BACKEND_ENABLED=false or SYNTHETIC_DATA_ONLY=true.
+ */
+export function assertWearablesAllowed({
+  userEmail = null,
+  backendEnabled = WEARABLES_BACKEND_ENABLED,
+  syntheticOnly = SYNTHETIC_DATA_ONLY,
+} = {}) {
+  if (!backendEnabled) {
+    return {
+      allowed: false,
+      status: 503,
+      reason: 'wearables_backend_disabled',
+      message: 'Wearables backend sync is currently disabled.',
+    };
+  }
+  if (syntheticOnly && userEmail && !isTestAccount(userEmail)) {
+    return {
+      allowed: false,
+      status: 403,
+      reason: 'synthetic_data_only',
+      message: 'Wearables sync is currently restricted to synthetic test accounts.',
+    };
+  }
+  return { allowed: true, status: 200, reason: null, message: null };
+}
+
+// ---------- OAuth 2.0 PKCE (S256) ----------
+
+/** Generate an RFC 7636 code_verifier (43-128 chars from [A-Za-z0-9-._~]). */
+export function generateCodeVerifier(length = 64) {
+  if (length < 43 || length > 128) {
+    throw new RangeError('PKCE code_verifier length must be between 43 and 128');
+  }
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < length; i += 1) {
+    out += PKCE_CHARSET[bytes[i] % PKCE_CHARSET.length];
+  }
+  return out;
+}
+
+/** Compute S256 code_challenge = base64url(SHA-256(code_verifier)). */
+export async function computeCodeChallenge(codeVerifier) {
+  if (typeof codeVerifier !== 'string' || codeVerifier.length < 43 || codeVerifier.length > 128) {
+    throw new Error('Invalid PKCE code_verifier');
+  }
+  const data = new TextEncoder().encode(codeVerifier);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return bytesToBase64Url(new Uint8Array(digest));
+}
+
+/** Generate a cryptographically random OAuth state token. */
+export function generateOAuthState(byteLength = 32) {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return bytesToBase64Url(bytes);
+}
+
+/** Build the Garmin OAuth 2.0 PKCE authorization URL (GET https://connect.garmin.com/oauth2Confirm). */
+export function buildGarminAuthUrl({ clientId, redirectUri, state, codeChallenge }) {
+  if (!clientId) throw new Error('GARMIN_CLIENT_ID is required');
+  if (!codeChallenge) throw new Error('codeChallenge is required');
+  const url = new URL(GARMIN_AUTH_URL);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('client_id', clientId);
+  url.searchParams.set('code_challenge', codeChallenge);
+  url.searchParams.set('code_challenge_method', GARMIN_PKCE_METHOD);
+  if (redirectUri) url.searchParams.set('redirect_uri', redirectUri);
+  if (state) url.searchParams.set('state', state);
+  return url.toString();
+}
+
+/** Encode HTTP Basic auth header for Garmin token endpoint (backend only). */
+export function buildBasicAuthHeader(clientId, clientSecret) {
+  if (!clientId || !clientSecret) throw new Error('GARMIN_CLIENT_ID and GARMIN_CLIENT_SECRET are required');
+  const bytes = new TextEncoder().encode(`${clientId}:${clientSecret}`);
+  return `Basic ${bytesToBase64(bytes)}`;
+}
+
+/**
+ * Compute token expiration ISO timestamp subtracting Garmin's recommended 600s safety buffer.
+ */
+export function computeEffectiveExpiry(expiresInSec, nowMs = Date.now(), bufferSec = GARMIN_TOKEN_EXPIRY_BUFFER_SEC) {
+  const raw = Number(expiresInSec);
+  const safeSec = Number.isFinite(raw) ? Math.max(0, raw - bufferSec) : 0;
+  return new Date(nowMs + safeSec * 1000).toISOString();
+}
+
+export function isTokenExpiringSoon(expiresAtIso, nowMs = Date.now()) {
+  if (!expiresAtIso) return true;
+  const ts = Date.parse(expiresAtIso);
+  if (!Number.isFinite(ts)) return true;
+  return ts <= nowMs;
+}
+
+// ---------- Server-side Garmin HTTP calls ----------
+
+async function parseGarminResponse(res, label) {
+  const text = await res.text();
+  let json = null;
+  if (text) {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+  }
+  if (!res.ok) {
+    const code = json?.error || json?.errorCode || `HTTP_${res.status}`;
+    const desc = json?.error_description || json?.message || res.statusText || 'Garmin request failed';
+    const err = new Error(`Garmin ${label} failed (${res.status} ${code}): ${desc}`);
+    err.status = res.status;
+    err.garminError = code;
+    throw err;
+  }
+  return json;
+}
+
+/**
+ * Step 2: Exchange authorization code + PKCE code_verifier for access & refresh tokens.
+ * Must run on the backend server only.
+ */
+export async function exchangeGarminCode({
+  code,
+  codeVerifier,
+  redirectUri,
+  clientId,
+  clientSecret,
+  fetchImpl = fetch,
+  nowMs = Date.now(),
+}) {
+  if (!code) throw new Error('Authorization code is required');
+  if (!codeVerifier) throw new Error('PKCE code_verifier is required');
+
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: clientId,
+    client_secret: clientSecret,
+    code,
+    code_verifier: codeVerifier,
+  });
+  if (redirectUri) body.set('redirect_uri', redirectUri);
+
+  const res = await fetchImpl(GARMIN_TOKEN_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: buildBasicAuthHeader(clientId, clientSecret),
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: body.toString(),
+  });
+  const data = await parseGarminResponse(res, 'token exchange');
+  return {
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+    tokenType: data.token_type || 'bearer',
+    scope: data.scope || '',
+    jti: data.jti || null,
+    expiresIn: Number(data.expires_in) || GARMIN_ACCESS_TOKEN_LIFETIME_SEC,
+    refreshTokenExpiresIn: Number(data.refresh_token_expires_in) || GARMIN_REFRESH_TOKEN_LIFETIME_SEC,
+    expiresAt: computeEffectiveExpiry(data.expires_in ?? GARMIN_ACCESS_TOKEN_LIFETIME_SEC, nowMs),
+  };
+}
+
+/**
+ * Step 3: Refresh an expired short-lived access token using the latest refresh token.
+ * Garmin rotates the refresh token on every refresh — callers MUST persist the new one.
+ */
+export async function refreshGarminToken({
+  refreshToken,
+  clientId,
+  clientSecret,
+  fetchImpl = fetch,
+  nowMs = Date.now(),
+}) {
+  if (!refreshToken) throw new Error('refresh_token is required');
+  const body = new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: refreshToken,
+  });
+  const res = await fetchImpl(GARMIN_TOKEN_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: buildBasicAuthHeader(clientId, clientSecret),
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: body.toString(),
+  });
+  const data = await parseGarminResponse(res, 'token refresh');
+  return {
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+    tokenType: data.token_type || 'bearer',
+    scope: data.scope || '',
+    jti: data.jti || null,
+    expiresIn: Number(data.expires_in) || GARMIN_ACCESS_TOKEN_LIFETIME_SEC,
+    refreshTokenExpiresIn: Number(data.refresh_token_expires_in) || GARMIN_REFRESH_TOKEN_LIFETIME_SEC,
+    expiresAt: computeEffectiveExpiry(data.expires_in ?? GARMIN_ACCESS_TOKEN_LIFETIME_SEC, nowMs),
+  };
+}
+
+/** Step 5: Fetch persistent Garmin API User ID. */
+export async function fetchGarminUserId({ accessToken, fetchImpl = fetch }) {
+  if (!accessToken) throw new Error('accessToken is required');
+  const res = await fetchImpl(GARMIN_USER_ID_URL, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const data = await parseGarminResponse(res, 'user id');
+  if (!data?.userId) throw new Error('Garmin user id response missing userId');
+  return String(data.userId);
+}
+
+/** Step 8: Fetch user-granted Garmin permissions (e.g. ACTIVITY_EXPORT, HEALTH_EXPORT). */
+export async function fetchGarminPermissions({ accessToken, fetchImpl = fetch }) {
+  if (!accessToken) throw new Error('accessToken is required');
+  const res = await fetchImpl(GARMIN_PERMISSIONS_URL, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const data = await parseGarminResponse(res, 'user permissions');
+  return Array.isArray(data?.permissions) ? data.permissions.map(String) : [];
+}
+
+/** Step 6: Deregister user from Garmin Connect (required on Disconnect / Delete Account / withdrawal). */
+export async function deregisterGarminUser({ accessToken, fetchImpl = fetch }) {
+  if (!accessToken) throw new Error('accessToken is required');
+  const res = await fetchImpl(GARMIN_DEREGISTER_URL, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (res.status === 204 || res.status === 200) return { deregistered: true, status: res.status };
+  await parseGarminResponse(res, 'deregistration');
+  return { deregistered: true, status: res.status };
+}
+
+// ---------- AES-256-GCM token encryption for DeviceCredential ----------
+
+async function importAesKey(keyBase64) {
+  if (!keyBase64) throw new Error('GARMIN_TOKEN_ENC_KEY is required');
+  const raw = base64ToBytes(keyBase64);
+  if (raw.byteLength !== 32) throw new Error('GARMIN_TOKEN_ENC_KEY must be a 32-byte base64 key');
+  return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+async function encryptOne(key, plaintext) {
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    new TextEncoder().encode(String(plaintext)),
+  );
+  return { ct: bytesToBase64(new Uint8Array(ct)), iv: bytesToBase64(iv) };
+}
+
+async function decryptOne(key, ctB64, ivB64) {
+  const pt = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: base64ToBytes(ivB64) },
+    key,
+    base64ToBytes(ctB64),
+  );
+  return new TextDecoder().decode(pt);
+}
+
+/**
+ * Encrypt access & refresh tokens with distinct random 96-bit IVs (never reuses a key+IV pair).
+ * Stored in DeviceCredential.{access_token_enc, refresh_token_enc, token_iv}.
+ */
+export async function encryptTokenPair({ accessToken, refreshToken = '', keyBase64 }) {
+  const key = await importAesKey(keyBase64);
+  const acc = await encryptOne(key, accessToken);
+  const ref = refreshToken ? await encryptOne(key, refreshToken) : null;
+  return {
+    access_token_enc: acc.ct,
+    refresh_token_enc: ref ? ref.ct : null,
+    token_iv: ref ? `${acc.iv}.${ref.iv}` : acc.iv,
+    key_version: 1,
+  };
+}
+
+export async function decryptTokenPair({ access_token_enc, refresh_token_enc, token_iv, keyBase64 }) {
+  if (!access_token_enc || !token_iv) throw new Error('Missing encrypted token payload');
+  const key = await importAesKey(keyBase64);
+  const [accIv, refIv] = String(token_iv).split('.');
+  const accessToken = await decryptOne(key, access_token_enc, accIv);
+  const refreshToken = refresh_token_enc && refIv ? await decryptOne(key, refresh_token_enc, refIv) : null;
+  return { accessToken, refreshToken };
+}
+
+// ---------- Push webhook GPS stripping & summary normalization ----------
+
+/**
+ * Recursively strip any GPS, latitude/longitude, route, polyline, or sample fields
+ * in addition to sharing.js's stripForbidden list (Counsel's strict no-GPS rule).
+ */
+export function stripGarminLocation(value) {
+  if (Array.isArray(value)) return value.map(stripGarminLocation);
+  if (!value || typeof value !== 'object') return value;
+  const cleaned = stripForbidden(value);
+  const out = {};
+  for (const [k, v] of Object.entries(cleaned)) {
+    if (FORBIDDEN_LOCATION_KEY_RE.test(k)) continue;
+    out[k] = stripGarminLocation(v);
+  }
+  return out;
+}
+
+const num = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'string' ? Number(v) : v;
+  return Number.isFinite(n) ? n : null;
+};
+
+function calendarDateFromSummary(summary) {
+  if (summary?.calendarDate && /^\d{4}-\d{2}-\d{2}$/.test(String(summary.calendarDate))) {
+    return String(summary.calendarDate);
+  }
+  if (summary?.startTimeInSeconds != null) {
+    const off = num(summary.startTimeOffsetInSeconds) || 0;
+    return new Date((Number(summary.startTimeInSeconds) + off) * 1000).toISOString().slice(0, 10);
+  }
+  return null;
+}
+
+/** Normalize a Garmin Activity API push summary with guaranteed GPS/location stripping. */
+export function normalizeGarminActivitySummary(summary, userEmail) {
+  const safe = stripGarminLocation(summary);
+  return stripGarminLocation(normalizeGarminActivity(safe, userEmail));
+}
+
+/** Normalize a Garmin Health API Daily summary into DailyMetric fields (no GPS). */
+export function normalizeGarminDailySummary(summary, userEmail) {
+  const safe = stripGarminLocation(summary);
+  const date = calendarDateFromSummary(safe);
+  if (!date) throw new Error('Garmin daily summary missing calendarDate/startTimeInSeconds');
+  return stripGarminLocation({
+    user_email: String(userEmail).toLowerCase(),
+    date,
+    provider: 'garmin',
+    external_id: safe.summaryId ? String(safe.summaryId) : `daily:${date}`,
+    resting_hr: num(safe.restingHeartRateInBeatsPerMinute),
+    stress_score: num(safe.averageStressLevel),
+    body_battery: num(safe.bodyBatteryChargedValue ?? safe.bodyBatteryMostRecentValue ?? safe.bodyBatteryHighestValue),
+    steps: num(safe.steps),
+  });
+}
+
+/** Normalize a Garmin Health API Sleep summary into DailyMetric fields (no GPS). */
+export function normalizeGarminSleepSummary(summary, userEmail) {
+  const safe = stripGarminLocation(summary);
+  const date = calendarDateFromSummary(safe);
+  if (!date) throw new Error('Garmin sleep summary missing calendarDate/startTimeInSeconds');
+  const score = safe.overallSleepScore?.value ?? safe.sleepScore;
+  return stripGarminLocation({
+    user_email: String(userEmail).toLowerCase(),
+    date,
+    provider: 'garmin',
+    external_id: safe.summaryId ? String(safe.summaryId) : `sleep:${date}`,
+    sleep_seconds: num(safe.durationInSeconds),
+    sleep_score: num(score),
+  });
+}
+
+/** Normalize a Garmin Health API HRV summary into DailyMetric fields (no GPS). */
+export function normalizeGarminHrvSummary(summary, userEmail) {
+  const safe = stripGarminLocation(summary);
+  const date = calendarDateFromSummary(safe);
+  if (!date) throw new Error('Garmin HRV summary missing calendarDate/startTimeInSeconds');
+  return stripGarminLocation({
+    user_email: String(userEmail).toLowerCase(),
+    date,
+    provider: 'garmin',
+    external_id: safe.summaryId ? String(safe.summaryId) : `hrv:${date}`,
+    hrv_ms: num(safe.lastNightAvg ?? safe.weeklyAvg),
+  });
+}
+
+/** Extract recognized Garmin Push webhook batches from a raw JSON payload. */
+export function parseGarminPushPayload(payload) {
+  const p = payload && typeof payload === 'object' ? payload : {};
+  const list = (k) => (Array.isArray(p[k]) ? p[k] : []);
+  return {
+    activities: list('activities'),
+    dailies: list('dailies'),
+    sleeps: list('sleeps'),
+    hrv: list('hrv'),
+    deregistrations: list('deregistrations'),
+    userPermissionsChange: list('userPermissionsChange'),
+  };
+}
