@@ -13,6 +13,7 @@ import {
   normalizeGarminDailySummary,
   normalizeGarminSleepSummary,
   normalizeGarminHrvSummary,
+  verifyGarminWebhookClientId,
 } from '../../shared/wearables/garmin.js';
 import { consentFor } from '../../shared/wearablesServer.ts';
 
@@ -46,10 +47,6 @@ async function upsertDailyMetric(svc, metric) {
 
 Deno.serve(async (req) => {
   try {
-    if (req.method !== 'POST') {
-      return Response.json({ error: 'Method not allowed' }, { status: 405 });
-    }
-
     const globalGate = assertWearablesAllowed();
     if (!globalGate.allowed) {
       return Response.json(
@@ -58,10 +55,18 @@ Deno.serve(async (req) => {
       );
     }
 
-    const expectedClientId = Deno.env.get('GARMIN_CLIENT_ID');
-    const incomingClientId = req.headers.get('garmin-client-id');
-    if (expectedClientId && incomingClientId && incomingClientId !== expectedClientId) {
-      return Response.json({ error: 'Invalid garmin-client-id header' }, { status: 401 });
+    if (req.method !== 'POST') {
+      return Response.json({ error: 'Method not allowed' }, { status: 405 });
+    }
+
+    // Authenticate the caller BEFORE the feature gate and before reading the body.
+    // Fails closed: missing/blank header, mismatched header -> 401; GARMIN_CLIENT_ID unset -> 503.
+    const clientIdCheck = verifyGarminWebhookClientId(
+      req.headers.get('garmin-client-id'),
+      Deno.env.get('GARMIN_CLIENT_ID'),
+    );
+    if (!clientIdCheck.ok) {
+      return Response.json({ error: clientIdCheck.error }, { status: clientIdCheck.status });
     }
 
     const payload = await req.json();
