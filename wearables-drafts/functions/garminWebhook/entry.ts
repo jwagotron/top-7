@@ -47,14 +47,6 @@ async function upsertDailyMetric(svc, metric) {
 
 Deno.serve(async (req) => {
   try {
-    const globalGate = assertWearablesAllowed();
-    if (!globalGate.allowed) {
-      return Response.json(
-        { ok: false, skipped: true, reason: globalGate.reason },
-        { status: globalGate.status },
-      );
-    }
-
     if (req.method !== 'POST') {
       return Response.json({ error: 'Method not allowed' }, { status: 405 });
     }
@@ -67,6 +59,14 @@ Deno.serve(async (req) => {
     );
     if (!clientIdCheck.ok) {
       return Response.json({ error: clientIdCheck.error }, { status: clientIdCheck.status });
+    }
+
+    const globalGate = assertWearablesAllowed();
+    if (!globalGate.allowed) {
+      return Response.json(
+        { ok: false, skipped: true, reason: globalGate.reason },
+        { status: globalGate.status },
+      );
     }
 
     const payload = await req.json();
