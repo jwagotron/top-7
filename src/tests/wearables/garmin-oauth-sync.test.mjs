@@ -320,6 +320,6 @@ test('Privacy.jsx and HealthPrivacy.jsx explicitly state Garmin data will not be
   const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
   const privacy = fs.readFileSync(path.join(root, 'pages/Privacy.jsx'), 'utf8');
   const healthPrivacy = fs.readFileSync(path.join(root, 'pages/HealthPrivacy.jsx'), 'utf8');
-  assert.match(privacy, /Garmin data[sS]*never be used to train/i);
-  assert.match(healthPrivacy, /Garmin data[sS]*never be used to train/i);
+  assert.match(privacy, /Garmin data[\s\S]*never be used to train/i);
+  assert.match(healthPrivacy, /Garmin data[\s\S]*never be used to train/i);
 });
