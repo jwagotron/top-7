@@ -34,9 +34,9 @@ export function requestMeta(req) {
 }
 
 /**
- * Revoke every provider token for a user and stop sync. Garmin: call the user
- * deregistration endpoint; Google: POST https://oauth2.googleapis.com/revoke.
- * Exact Garmin endpoint comes from the Garmin developer docs after program approval.
+ * Revoke every provider token for a user and stop sync.
+ * Garmin: DELETE https://apis.garmin.com/partner-gateway/rest/user/registration (via garmin.js deregisterGarminUser).
+ * Google: POST https://oauth2.googleapis.com/revoke.
  * Then delete the encrypted DeviceCredential rows and mark connections disconnected.
  */
 export async function revokeAllProviders(svc, userEmail, revokeFns = {}) {

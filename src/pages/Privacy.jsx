@@ -34,6 +34,14 @@ export default function Privacy() {
         for third-party advertising or cross-app tracking.
       </p>
 
+      <h2>AI Processing &amp; No AI Model Training</h2>
+      <p>
+        Top 7 does <strong>not</strong> send Garmin Connect data or other wearable or health data
+        to third-party artificial intelligence (AI) services for processing.{' '}
+        <strong>Garmin data and all wearable or health data will never be used to train, fine-tune,
+        or improve AI or machine-learning models.</strong>
+      </p>
+
       <h2>Sources of Wearable Data</h2>
       <p>
         If you choose to connect a watch or fitness app, Top 7 reads authorized summaries from
