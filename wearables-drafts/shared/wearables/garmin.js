@@ -452,3 +452,36 @@ export function parseGarminPushPayload(payload) {
     userPermissionsChange: list('userPermissionsChange'),
   };
 }
+
+// ---------- Push webhook authentication (fail closed) ----------
+
+/** Header Garmin includes on Push notifications to identify the app. */
+export const GARMIN_WEBHOOK_CLIENT_ID_HEADER = 'garmin-client-id';
+
+/** Constant-time string compare (length is not hidden). */
+function constantTimeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; i += 1) diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  return diff === 0;
+}
+
+/**
+ * Verify the `garmin-client-id` header on a Garmin Push webhook.
+ * Fails closed: rejects when the server has no GARMIN_CLIENT_ID configured,
+ * when the header is missing/blank, or when it does not match exactly.
+ * Returns { ok: true } or { ok: false, status, reason, error }.
+ */
+export function verifyGarminWebhookClientId(incomingClientId, expectedClientId) {
+  if (typeof expectedClientId !== 'string' || expectedClientId.length === 0) {
+    return { ok: false, status: 503, reason: 'webhook_not_configured', error: 'Garmin webhook is not configured on this environment.' };
+  }
+  if (typeof incomingClientId !== 'string' || incomingClientId.length === 0) {
+    return { ok: false, status: 401, reason: 'missing_client_id', error: 'Missing garmin-client-id header' };
+  }
+  if (!constantTimeEqual(incomingClientId, expectedClientId)) {
+    return { ok: false, status: 401, reason: 'mismatched_client_id', error: 'Invalid garmin-client-id header' };
+  }
+  return { ok: true, status: 200, reason: null, error: null };
+}
