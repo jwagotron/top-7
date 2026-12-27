@@ -133,35 +133,3 @@ export function useAthleteStats(athleteEmail) {
     buildVolumeSeries,
   };
 }
-
-/**
- * Merges manual Workout entity records with WorkoutCompletion records
- * into a unified array of objects shaped like:
- *   { id, title, sport, date, distance_km, duration_minutes, intensity, ... }
- */
-function buildCompletedItems(completions, plannedWorkouts, manualWorkouts) {
-  // IDs of planned workouts that already have a manual log
-  const manualCoveredIds = new Set(manualWorkouts.map(w => w.planned_workout_id).filter(Boolean));
-
-  const fromCompletions = completions
-    .filter(c => c.status === 'completed')
-    .map(c => {
-      // Skip if a manual workout already covers this planned workout
-      if (manualCoveredIds.has(c.planned_workout_id)) return null;
-      const pw = plannedWorkouts.find(p => p.id === c.planned_workout_id);
-      if (!pw) return null;
-      return {
-        id: `comp-${c.id}`,
-        title: pw.title,
-        sport: pw.sport,
-        date: c.scheduled_date || pw.scheduled_date,
-        distance_km: pw.target_distance_km || 0,
-        duration_minutes: pw.target_duration_minutes || 0,
-        intensity: pw.intensity,
-        _fromCompletion: true,
-      };
-    })
-    .filter(Boolean);
-
-  return [...manualWorkouts, ...fromCompletions];
-}
