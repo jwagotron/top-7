@@ -13,7 +13,17 @@ export const DATA_CATEGORIES = [
     key: 'workouts',
     label: 'Workouts',
     description: 'Date, type, distance, time, pace, cadence, elevation gain, calories and splits.',
-    activityFields: ['started_at', 'sport', 'title', 'distance_m', 'elapsed_sec', 'moving_sec', 'avg_pace_sec_per_km', 'avg_cadence', 'elevation_gain_m', 'calories', 'splits', 'provider', 'linked_workout_id', 'linked_planned_workout_id'],
+    activityFields: [
+      'started_at', 'utc_offset_sec', 'sport', 'title', 'distance_m', 'elapsed_sec', 'moving_sec',
+      'avg_pace_sec_per_km', 'best_pace_sec_per_km', 'avg_cadence', 'max_cadence',
+      'elevation_gain_m', 'elevation_loss_m', 'min_elevation_m', 'max_elevation_m',
+      'calories', 'aerobic_te', 'avg_stride_length_m', 'avg_vertical_oscillation_cm',
+      'avg_vertical_ratio', 'avg_ground_contact_ms', 'avg_gap_sec_per_km',
+      'avg_power_w', 'max_power_w', 'normalized_power_w', 'training_stress_score',
+      'steps', 'body_battery_drain', 'lap_count', 'best_lap_sec', 'detail_level',
+      'location_label', 'weather', 'device_name',
+      'splits', 'provider', 'linked_workout_id', 'linked_planned_workout_id',
+    ],
     dailyFields: ['steps'],
   },
   {
@@ -132,6 +142,50 @@ export function filterActivityForCoach(activity, sharing) {
     });
   }
   return out;
+}
+
+/** ActivityDetail (laps + samples) as a coach may see it, respecting workouts & heart_rate sharing. */
+export function filterActivityDetailForCoach(detail, sharing) {
+  if (!detail) return null;
+  const s = normalizeCategories(sharing);
+  if (!s.workouts && !s.heart_rate) return null;
+  const filterLap = (lap) => {
+    const clean = stripForbidden({ ...lap });
+    if (!s.heart_rate) {
+      delete clean.avg_hr;
+      delete clean.max_hr;
+      delete clean.heart_rate;
+    }
+    if (!s.workouts) {
+      const hrOnly = {};
+      if (clean.index != null) hrOnly.index = clean.index;
+      if (clean.start_sec != null) hrOnly.start_sec = clean.start_sec;
+      if (clean.duration_sec != null) hrOnly.duration_sec = clean.duration_sec;
+      if (clean.avg_hr != null) hrOnly.avg_hr = clean.avg_hr;
+      if (clean.max_hr != null) hrOnly.max_hr = clean.max_hr;
+      return hrOnly;
+    }
+    return clean;
+  };
+  const filterSample = (pt) => {
+    const clean = stripForbidden({ ...pt });
+    if (!s.heart_rate) delete clean.hr;
+    if (!s.workouts) {
+      const hrOnly = {};
+      if (clean.t != null) hrOnly.t = clean.t;
+      if (clean.d != null) hrOnly.d = clean.d;
+      if (clean.hr != null) hrOnly.hr = clean.hr;
+      return hrOnly;
+    }
+    return clean;
+  };
+  return {
+    id: detail.id,
+    activity_id: detail.activity_id,
+    provider: detail.provider || 'garmin',
+    laps: Array.isArray(detail.laps) ? detail.laps.map(filterLap) : [],
+    samples: Array.isArray(detail.samples) ? detail.samples.map(filterSample) : [],
+  };
 }
 
 /** Daily metric as a coach may see it, or null when nothing daily is shared. */
