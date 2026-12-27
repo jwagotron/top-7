@@ -69,7 +69,7 @@ test('matching garmin-client-id header passes', () => {
 
 test('garminWebhook entry authenticates before the feature gate, has no fail-open check, and preserves composite external_id', () => {
   const src = fs.readFileSync(path.join(ROOT, 'base44/functions/garminWebhook/entry.ts'), 'utf8');
-  assert.match(src, /mergeMetricExternalId(/);
+  assert.match(src, /mergeMetricExternalId\(/);
   assert.match(src, /verifyGarminWebhookClientId\(/);
   assert.match(src, /req\.headers\.get\('garmin-client-id'\)/);
   assert.match(src, /Deno\.env\.get\('GARMIN_CLIENT_ID'\)/);
@@ -128,7 +128,7 @@ test('shared helper copies match src/lib/wearables and draft imports resolve in 
       assert.ok(fs.existsSync(path.resolve(path.dirname(promoted), spec)), fn + ' promoted cannot resolve ' + spec);
     }
     if (fn !== 'garminWebhook' && fn !== 'getGuardianRequest' && fn !== 'confirmGuardianConsent') {
-      assert.match(src, /base44.auth.me().catch(() => null)/, fn + ' must catch unauthenticated auth.me() to return 401');
+      assert.match(src, /base44\.auth\.me\(\)\.catch\(\(\) => null\)/, fn + ' must catch unauthenticated auth.me() to return 401');
     }
   }
 });
