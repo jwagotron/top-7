@@ -132,3 +132,42 @@ export async function confirmGuardianConsent({
     terms_version: termsVersion,
   });
 }
+/** Start Garmin Connect OAuth 2.0 PKCE flow; returns { ok, authUrl, state }. */
+export async function startGarminOAuth() {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW };
+  return invoke('garminOAuthStart');
+}
+
+/** Complete Garmin Connect OAuth 2.0 PKCE callback with ?code & ?state. */
+export async function completeGarminOAuth({ code, state }) {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW };
+  return invoke('garminOAuthCallback', { code, state });
+}
+
+/** Disconnect Garmin Connect and deregister tokens. */
+export async function disconnectGarmin() {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW };
+  return invoke('garminDisconnect');
+}
+
+/** Coach view: consented team activities synced from wearables (no GPS). */
+export async function getTeamSyncedActivities({ teamId, athleteEmails = [], from, to }) {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, activities: [] };
+  return invoke('getTeamActivities', {
+    team_id: teamId,
+    athlete_emails: athleteEmails,
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+  });
+}
+
+/** Coach view: consented daily wellness metrics for one athlete (no GPS). */
+export async function getAthleteSyncedWellness({ athleteEmail, from, to }) {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, metrics: [] };
+  return invoke('getAthleteWellness', {
+    athlete_email: athleteEmail,
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+  });
+}
+

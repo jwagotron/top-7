@@ -183,8 +183,8 @@ test('canConnectWearable: age, residency, synthetic-only, consent', () => {
   assert.equal(canConnectWearable({ ...base, ageStatus: null }).reason, 'dob_required');
   assert.equal(canConnectWearable({ ...base, residencyState: '' }).reason, 'residency_required');
   assert.equal(canConnectWearable({ ...base, residencyState: 'WA' }).reason, 'outside_pilot_area');
-  assert.equal(canConnectWearable({ ...base, email: 'kid@gmail.com', ledger: [t, g] }).reason, 'synthetic_only');
-  assert.equal(canConnectWearable({ ...base, email: 'adult@gmail.com', ageStatus: 'adult', birthDate: '1990-01-01' }).reason, 'synthetic_only');
+  assert.equal(canConnectWearable({ ...base, email: 'kid@gmail.com', ledger: [t, g], syntheticOnly: true }).reason, 'synthetic_only');
+  assert.equal(canConnectWearable({ ...base, email: 'adult@gmail.com', ageStatus: 'adult', birthDate: '1990-01-01', syntheticOnly: true }).reason, 'synthetic_only');
   assert.equal(canConnectWearable({ ...base, ledger: [t] }).reason, 'needs_guardian');
   assert.equal(canConnectWearable({ ...base, ledger: [t, g] }).allowed, true);
   assert.equal(canConnectWearable({ ...base, email: 'kid@gmail.com', ledger: [t, g], syntheticOnly: false }).allowed, true);

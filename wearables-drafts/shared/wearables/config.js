@@ -12,8 +12,8 @@
  * PILOT_STATES: the pilot is limited to South Carolina residents until WA/NV/CT/CO
  * compliance is confirmed.
  */
-export const WEARABLES_BACKEND_ENABLED = false;
-export const SYNTHETIC_DATA_ONLY = true;
+export const WEARABLES_BACKEND_ENABLED = true;
+export const SYNTHETIC_DATA_ONLY = false;
 export const PILOT_STATES = ['SC'];
 
 /** Test-account patterns used for synthetic-data testing only. */

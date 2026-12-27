@@ -27,7 +27,31 @@ async function findConnectionByGarminUser(svc, garminUserId) {
   return rows[0] || null;
 }
 
-async function upsertDailyMetric(svc, metric) {
+function mergeMetricExternalId(existingId, incomingId, metricType) {
+  const parts = new Map();
+  if (existingId) {
+    for (const seg of String(existingId).split('|')) {
+      const idx = seg.indexOf(':');
+      if (idx > 0 && ['daily', 'sleep', 'hrv'].includes(seg.slice(0, idx))) {
+        parts.set(seg.slice(0, idx), seg.slice(idx + 1));
+      } else if (seg) {
+        parts.set('daily', seg);
+      }
+    }
+  }
+  if (incomingId) {
+    const str = String(incomingId);
+    const prefix = `${metricType}:`;
+    parts.set(metricType, str.startsWith(prefix) ? str.slice(prefix.length) : str);
+  }
+  if (parts.size === 0) return null;
+  return ['daily', 'sleep', 'hrv']
+    .filter((k) => parts.has(k))
+    .map((k) => `${k}:${parts.get(k)}`)
+    .join('|');
+}
+
+async function upsertDailyMetric(svc, metric, metricType = 'daily') {
   const existing = await svc.DailyMetric.filter(
     { user_email: metric.user_email, date: metric.date, provider: 'garmin' },
     '-created_date',
@@ -37,6 +61,7 @@ async function upsertDailyMetric(svc, metric) {
   for (const [k, v] of Object.entries(metric)) {
     if (v !== null && v !== undefined) patch[k] = v;
   }
+  patch.external_id = mergeMetricExternalId(existing[0]?.external_id, metric.external_id, metricType);
   if (existing[0]) {
     await svc.DailyMetric.update(existing[0].id, patch);
     return 'updated';
@@ -201,9 +226,9 @@ Deno.serve(async (req) => {
 
     // 4. Health API summaries (dailies, sleeps, hrv — no GPS)
     const healthBatches = [
-      { items: batches.dailies, norm: normalizeGarminDailySummary, needs: (c) => c.workouts || c.hrv || c.readiness },
-      { items: batches.sleeps, norm: normalizeGarminSleepSummary, needs: (c) => c.sleep },
-      { items: batches.hrv, norm: normalizeGarminHrvSummary, needs: (c) => c.hrv },
+      { type: 'daily', items: batches.dailies, norm: normalizeGarminDailySummary, needs: (c) => c.workouts || c.hrv || c.readiness },
+      { type: 'sleep', items: batches.sleeps, norm: normalizeGarminSleepSummary, needs: (c) => c.sleep },
+      { type: 'hrv', items: batches.hrv, norm: normalizeGarminHrvSummary, needs: (c) => c.hrv },
     ];
     for (const batch of healthBatches) {
       for (const raw of batch.items) {
@@ -223,7 +248,7 @@ Deno.serve(async (req) => {
           continue;
         }
         const metric = batch.norm(raw, ctx.conn.user_email);
-        await upsertDailyMetric(svc, metric);
+        await upsertDailyMetric(svc, metric, batch.type);
         await svc.DeviceConnection.update(ctx.conn.id, { last_sync_at: nowIso });
         stats.metricsStored += 1;
       }

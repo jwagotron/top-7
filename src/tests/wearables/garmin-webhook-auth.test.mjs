@@ -16,9 +16,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const EXPECTED = 'synthetic-garmin-client-id';
 const GARMIN_FUNCTIONS = ['garminOAuthStart', 'garminOAuthCallback', 'garminDisconnect', 'garminWebhook'];
 
-test('guardrails unchanged: backend OFF, synthetic-only ON', () => {
-  assert.equal(WEARABLES_BACKEND_ENABLED, false);
-  assert.equal(SYNTHETIC_DATA_ONLY, true);
+test('pilot flags enabled: backend ON, synthetic-only OFF (SC pilot)', () => {
+  assert.equal(WEARABLES_BACKEND_ENABLED, true);
+  assert.equal(SYNTHETIC_DATA_ONLY, false);
 });
 
 test('webhook header name is garmin-client-id', () => {
@@ -67,8 +67,9 @@ test('matching garmin-client-id header passes', () => {
   assert.equal(r.status, 200);
 });
 
-test('garminWebhook entry authenticates before the feature gate and has no fail-open check', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'wearables-drafts/functions/garminWebhook/entry.ts'), 'utf8');
+test('garminWebhook entry authenticates before the feature gate, has no fail-open check, and preserves composite external_id', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'base44/functions/garminWebhook/entry.ts'), 'utf8');
+  assert.match(src, /mergeMetricExternalId\(/);
   assert.match(src, /verifyGarminWebhookClientId\(/);
   assert.match(src, /req\.headers\.get\('garmin-client-id'\)/);
   assert.match(src, /Deno\.env\.get\('GARMIN_CLIENT_ID'\)/);
@@ -104,6 +105,30 @@ test('shared helper copies match src/lib/wearables and draft imports resolve in 
       // Promoted layout: base44/functions/<fn>/entry.ts (same depth, resolves into base44/shared)
       const promotedDir = path.join(ROOT, 'base44/functions', fn);
       assert.ok(fs.existsSync(path.resolve(promotedDir, spec)), fn + ' promoted cannot resolve ' + spec);
+    }
+  }
+  const ALL_PROMOTED = [
+    ...GARMIN_FUNCTIONS,
+    'getMyWearableStatus',
+    'saveDateOfBirth',
+    'recordConsent',
+    'requestGuardianConsent',
+    'revokeConsent',
+    'getGuardianRequest',
+    'confirmGuardianConsent',
+    'getTeamActivities',
+    'getAthleteWellness',
+  ];
+  for (const fn of ALL_PROMOTED) {
+    const promoted = path.join(ROOT, 'base44/functions', fn, 'entry.ts');
+    assert.ok(fs.existsSync(promoted), fn + ' promoted entry.ts missing');
+    const src = fs.readFileSync(promoted, 'utf8');
+    const specs = [...src.matchAll(importRe)].map((m) => m[1]);
+    for (const spec of specs) {
+      assert.ok(fs.existsSync(path.resolve(path.dirname(promoted), spec)), fn + ' promoted cannot resolve ' + spec);
+    }
+    if (fn !== 'garminWebhook' && fn !== 'getGuardianRequest' && fn !== 'confirmGuardianConsent') {
+      assert.match(src, /base44\.auth\.me\(\)\.catch\(\(\) => null\)/, fn + ' must catch unauthenticated auth.me() to return 401');
     }
   }
 });
