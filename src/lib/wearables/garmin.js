@@ -439,17 +439,186 @@ export function normalizeGarminHrvSummary(summary, userEmail) {
   });
 }
 
+const STRICT_GPS_KEY_RE =
+  /(lat|lng|lon|gps|route|polyline|coord|geo|position|trackpoint|waypoint|map)/i;
+
+function stripStrictGpsKeys(value) {
+  if (Array.isArray(value)) return value.map(stripStrictGpsKeys);
+  if (!value || typeof value !== 'object') return value;
+  const cleaned = stripForbidden(value);
+  const out = {};
+  for (const [k, v] of Object.entries(cleaned)) {
+    if (STRICT_GPS_KEY_RE.test(k)) continue;
+    out[k] = stripStrictGpsKeys(v);
+  }
+  return out;
+}
+
+const roundN = (v, d = 1) => {
+  const n = num(v);
+  if (n === null) return null;
+  const f = 10 ** d;
+  return Math.round(n * f) / f;
+};
+
+/**
+ * Normalize a Garmin Activity Details push payload into a zero-GPS ActivityDetail record
+ * with non-GPS laps and downsampled time-series samples (max ~400 points).
+ */
+export function normalizeGarminActivityDetail(rawDetail, userEmail, { maxSamples = 400 } = {}) {
+  const safe = stripStrictGpsKeys(rawDetail || {});
+  const summary = safe.summary && typeof safe.summary === 'object' ? safe.summary : safe;
+  const externalId = safe.summaryId ?? safe.activityId ?? summary.summaryId ?? summary.activityId;
+  if (!externalId) throw new Error('Garmin activityDetail missing summaryId/activityId');
+
+  const activityStartSec = num(summary.startTimeInSeconds ?? safe.startTimeInSeconds);
+
+  const rawLaps = Array.isArray(safe.laps) ? safe.laps : [];
+  const laps = rawLaps.map((lap, idx) => {
+    const startSec = num(lap.startTimeInSeconds);
+    const relStart = startSec != null && activityStartSec != null ? Math.max(0, Math.round(startSec - activityStartSec)) : null;
+    const distM = roundN(lap.totalDistanceInMeters ?? lap.distanceInMeters, 1);
+    const durSec = roundN(lap.totalTimerTimeInSeconds ?? lap.durationInSeconds ?? lap.elapsedDurationInSeconds, 1);
+    const speed = num(lap.averageSpeedInMetersPerSecond);
+    const pace = distM && durSec && distM > 0 && durSec > 0
+      ? roundN(durSec / (distM / 1000), 1)
+      : (speed && speed > 0.3 ? roundN(1000 / speed, 1) : null);
+    const out = { index: idx + 1 };
+    if (relStart != null) out.start_sec = relStart;
+    if (durSec != null) out.duration_sec = durSec;
+    if (distM != null) out.distance_m = distM;
+    if (pace != null) out.avg_pace_sec_per_km = pace;
+    const avgHr = roundN(lap.averageHeartRateInBeatsPerMinute, 0);
+    if (avgHr != null) out.avg_hr = avgHr;
+    const maxHr = roundN(lap.maxHeartRateInBeatsPerMinute, 0);
+    if (maxHr != null) out.max_hr = maxHr;
+    const avgCad = roundN(lap.averageRunCadenceInStepsPerMinute ?? lap.averageBikeCadenceInRoundsPerMinute, 0);
+    if (avgCad != null) out.avg_cadence = avgCad;
+    const elevGain = roundN(lap.totalElevationGainInMeters, 1);
+    if (elevGain != null) out.elevation_gain_m = elevGain;
+    const elevLoss = roundN(lap.totalElevationLossInMeters, 1);
+    if (elevLoss != null) out.elevation_loss_m = elevLoss;
+    const avgPow = roundN(lap.averagePowerInWatts, 0);
+    if (avgPow != null) out.avg_power_w = avgPow;
+    const cal = roundN(lap.activeKilocalories ?? lap.calories, 0);
+    if (cal != null) out.calories = cal;
+    return out;
+  });
+
+  const rawSamples = Array.isArray(safe.samples) ? safe.samples : [];
+  const cap = Math.max(10, Number(maxSamples) || 400);
+  const step = rawSamples.length > cap ? rawSamples.length / cap : 1;
+  const pickedSamples = [];
+  if (rawSamples.length <= cap) {
+    for (let i = 0; i < rawSamples.length; i += 1) pickedSamples.push(rawSamples[i]);
+  } else {
+    for (let i = 0; i < cap; i += 1) {
+      const idx = i === cap - 1 ? rawSamples.length - 1 : Math.floor(i * step);
+      pickedSamples.push(rawSamples[idx]);
+    }
+  }
+
+  const firstSampleStart = num(rawSamples[0]?.startTimeInSeconds);
+  const baseT = activityStartSec ?? firstSampleStart ?? 0;
+
+  const samples = [];
+  for (const s of pickedSamples) {
+    if (!s || typeof s !== 'object') continue;
+    const pt = {};
+    const sampleT = num(s.startTimeInSeconds);
+    const tVal = sampleT != null ? Math.max(0, Math.round(sampleT - baseT)) : num(s.timerDurationInSeconds ?? s.clockDurationInSeconds);
+    if (tVal != null) pt.t = Math.round(tVal);
+    const dVal = roundN(s.totalDistanceInMeters, 1);
+    if (dVal != null) pt.d = dVal;
+    const hrVal = roundN(s.heartRate, 0);
+    if (hrVal != null) pt.hr = hrVal;
+    const spd = num(s.speedMetersPerSecond);
+    if (spd != null && spd > 0.3) pt.pace = roundN(1000 / spd, 1);
+    const cadVal = roundN(s.stepsPerMinute ?? s.bikeCadenceInRPM, 0);
+    if (cadVal != null) pt.cadence = cadVal;
+    const elevVal = roundN(s.elevationInMeters, 1);
+    if (elevVal != null) pt.elev = elevVal;
+    const powVal = roundN(s.powerInWatts, 0);
+    if (powVal != null) pt.power = powVal;
+    const rawStride = num(s.strideLength);
+    if (rawStride != null) pt.stride_m = roundN(rawStride > 5 ? rawStride / 100 : rawStride, 2);
+    const gctVal = roundN(s.groundContactTime, 0);
+    if (gctVal != null) pt.gct_ms = gctVal;
+    const voVal = roundN(s.verticalOscillation, 1);
+    if (voVal != null) pt.vo_cm = voVal;
+    if (Object.keys(pt).length > 0) samples.push(pt);
+  }
+
+  return stripStrictGpsKeys({
+    user_email: String(userEmail).toLowerCase(),
+    external_id: String(externalId),
+    provider: 'garmin',
+    laps,
+    samples,
+  });
+}
+
+/** Normalize a Garmin Health API Stress Details summary into DailyMetric fields (no GPS). */
+export function normalizeGarminStressSummary(summary, userEmail) {
+  const safe = stripGarminLocation(summary);
+  const date = calendarDateFromSummary(safe);
+  if (!date) throw new Error('Garmin stress summary missing calendarDate/startTimeInSeconds');
+
+  let stressScore = num(safe.averageStressLevel);
+  if (stressScore === null && safe.timeOffsetStressLevelValues && typeof safe.timeOffsetStressLevelValues === 'object') {
+    const vals = Object.values(safe.timeOffsetStressLevelValues)
+      .map((v) => num(v))
+      .filter((v) => v !== null && v >= 0 && v <= 100);
+    if (vals.length > 0) {
+      stressScore = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+    }
+  }
+
+  let bodyBattery = num(safe.bodyBatteryMostRecentValue ?? safe.bodyBatteryChargedValue);
+  if (bodyBattery === null && safe.timeOffsetBodyBatteryValues && typeof safe.timeOffsetBodyBatteryValues === 'object') {
+    const entries = Object.entries(safe.timeOffsetBodyBatteryValues)
+      .map(([k, v]) => [Number(k), num(v)])
+      .filter(([k, v]) => Number.isFinite(k) && v !== null && v >= 0 && v <= 100)
+      .sort((a, b) => a[0] - b[0]);
+    if (entries.length > 0) bodyBattery = entries[entries.length - 1][1];
+  }
+
+  return stripGarminLocation({
+    user_email: String(userEmail).toLowerCase(),
+    date,
+    provider: 'garmin',
+    external_id: safe.summaryId ? String(safe.summaryId) : `stress:${date}`,
+    stress_score: stressScore,
+    body_battery: bodyBattery,
+  });
+}
+
+const KNOWN_GARMIN_PUSH_KEYS = new Set([
+  'activities',
+  'activityDetails',
+  'dailies',
+  'sleeps',
+  'hrv',
+  'stressDetails',
+  'deregistrations',
+  'userPermissionsChange',
+]);
+
 /** Extract recognized Garmin Push webhook batches from a raw JSON payload. */
 export function parseGarminPushPayload(payload) {
   const p = payload && typeof payload === 'object' ? payload : {};
   const list = (k) => (Array.isArray(p[k]) ? p[k] : []);
+  const unhandledKeys = Object.keys(p).filter((k) => !KNOWN_GARMIN_PUSH_KEYS.has(k));
   return {
     activities: list('activities'),
+    activityDetails: list('activityDetails'),
     dailies: list('dailies'),
     sleeps: list('sleeps'),
     hrv: list('hrv'),
+    stressDetails: list('stressDetails'),
     deregistrations: list('deregistrations'),
     userPermissionsChange: list('userPermissionsChange'),
+    unhandledKeys,
   };
 }
 
