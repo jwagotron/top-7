@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import usePullToRefresh from '@/hooks/usePullToRefresh';
 import PullToRefreshIndicator from '@/components/ui/PullToRefreshIndicator';
@@ -10,7 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { format } from 'date-fns';
-import { MapPin, Clock, Activity, Search, Upload } from 'lucide-react';
+import { MapPin, Clock, Activity, Search, Upload, ChevronRight, CloudSun } from 'lucide-react';
 import { useUnits } from '@/hooks/useUnits';
 import FitImportDialog from '@/components/workouts/FitImportDialog';
 import { useMutation } from '@tanstack/react-query';
@@ -39,6 +40,7 @@ function formatPaceDisplay(secPerKm, units) {
 
 export default function Activities() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const { units, toDisplay, label, paceLabel } = useUnits();
   const [search, setSearch] = useState('');
@@ -134,7 +136,14 @@ export default function Activities() {
 
         <div className="space-y-2">
           {filtered.map(a => (
-            <Card key={a.id} className="hover:shadow-md transition-shadow cursor-pointer">
+            <Card
+              key={a.id}
+              onClick={() => navigate(`/activities/${a.id}`)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/activities/${a.id}`); } }}
+              className="hover:shadow-md hover:border-primary/40 transition-all cursor-pointer"
+            >
               <CardContent className="p-3 lg:p-4">
                 {/* Header row */}
                 <div className="flex items-start gap-3">
@@ -144,9 +153,20 @@ export default function Activities() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2">
                       <p className="font-medium text-sm leading-tight flex-1 min-w-0 break-words">{a.title || `${a.sport.charAt(0).toUpperCase() + a.sport.slice(1)} Activity`}</p>
-                      <Badge className={`${sourceColors[a.source]} shrink-0 text-[10px]`} variant="outline">{a.source}</Badge>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Badge className={`${sourceColors[a.source]} shrink-0 text-[10px]`} variant="outline">{a.source}</Badge>
+                        <ChevronRight className="w-4 h-4 text-muted-foreground" />
+                      </div>
                     </div>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">{format(new Date(a.started_at), 'EEE, MMM d · h:mm a')}</p>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground mt-0.5">
+                      <span>{format(new Date(a.started_at), 'EEE, MMM d · h:mm a')}</span>
+                      {a.location_label && (
+                        <span className="inline-flex items-center gap-0.5"><MapPin className="w-3 h-3" />{a.location_label}</span>
+                      )}
+                      {a.weather?.temp_f != null && (
+                        <span className="inline-flex items-center gap-0.5"><CloudSun className="w-3 h-3" />{Math.round(a.weather.temp_f)}°F{a.weather.condition ? ` · ${a.weather.condition}` : ''}</span>
+                      )}
+                    </div>
                   </div>
                 </div>
                 {/* Metrics row */}
