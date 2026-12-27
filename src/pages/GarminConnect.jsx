@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
 import TopBar from '@/components/layout/TopBar';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Upload } from 'lucide-react';
+import { Upload, CheckCircle2 } from 'lucide-react';
 import FitImportDialog from '@/components/workouts/FitImportDialog';
 import AgeGate from '@/components/wearables/AgeGate';
 import ConsentStep from '@/components/wearables/ConsentStep';
@@ -15,7 +15,13 @@ import ProviderStatusList from '@/components/wearables/ProviderStatusList';
 import PreviewBanner from '@/components/wearables/PreviewBanner';
 import { buildLedgerEntry, canConnectWearable, effectiveConsent, NOTICE_VERSION } from '@/lib/wearables/consent';
 import { noticeHash } from '@/lib/wearables/consentText';
-import { getMyWearableStatus, recordConsent } from '@/lib/wearables/api';
+import {
+  getMyWearableStatus,
+  recordConsent,
+  startGarminOAuth,
+  completeGarminOAuth,
+  disconnectGarmin,
+} from '@/lib/wearables/api';
 import { WEARABLES_BACKEND_ENABLED, OPERATOR_NAME } from '@/lib/wearables/config';
 import { GOOGLE_LIMITED_USE } from '@/lib/wearables/consentText';
 import { displayName } from '@/lib/displayName';
@@ -32,26 +38,71 @@ export default function GarminConnect() {
   const { user } = useAuth();
   const qc = useQueryClient();
   const [showImport, setShowImport] = useState(false);
-  const [age, setAge] = useState(null); // {status, age, residencyState}
+  const [age, setAge] = useState(null); // {status, age, residencyState, birthDate}
   const [ledger, setLedger] = useState([]);
+  const [connections, setConnections] = useState([]);
   const [guardianStatus, setGuardianStatus] = useState('none');
   const [skipped, setSkipped] = useState({});
   const [busy, setBusy] = useState(false);
+  const [busyProvider, setBusyProvider] = useState(null);
   const [statusError, setStatusError] = useState('');
+  const [statusNotice, setStatusNotice] = useState('');
+  const oauthHandledRef = useRef(false);
   const isCoach = user?.user_type === 'coach';
+
+  const refreshStatus = useCallback(async () => {
+    const s = await getMyWearableStatus();
+    if (s.previewOnly) return;
+    if (s.ageStatus) {
+      setAge({ status: s.ageStatus, age: null, residencyState: s.residencyState, birthDate: s.birthDate || null });
+    }
+    setLedger(s.ledger || []);
+    setConnections(s.connections || []);
+    if (s.guardianRequest?.status) setGuardianStatus(s.guardianRequest.status);
+  }, []);
 
   useEffect(() => {
     let alive = true;
-    getMyWearableStatus()
-      .then((s) => {
-        if (!alive || s.previewOnly) return;
-        if (s.ageStatus) setAge({ status: s.ageStatus, age: null, residencyState: s.residencyState, birthDate: s.birthDate || null });
-        setLedger(s.ledger || []);
-        if (s.guardianRequest?.status) setGuardianStatus(s.guardianRequest.status);
-      })
-      .catch((err) => alive && setStatusError(err?.message || 'Could not load your device settings.'));
+    refreshStatus().catch((err) => alive && setStatusError(err?.message || 'Could not load your device settings.'));
     return () => { alive = false; };
-  }, []);
+  }, [refreshStatus]);
+
+  // Handle Garmin OAuth redirect (?code=...&state=... or ?error=...)
+  useEffect(() => {
+    if (oauthHandledRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    const oauthError = params.get('error');
+    if (!code && !state && !oauthError) return;
+
+    oauthHandledRef.current = true;
+    window.history.replaceState({}, '', window.location.pathname);
+
+    if (oauthError) {
+      setStatusError(`Garmin authorization was canceled or returned an error (${oauthError}).`);
+      return;
+    }
+    if (!code || !state) {
+      setStatusError('Incomplete Garmin authorization response. Please try connecting again.');
+      return;
+    }
+
+    setBusyProvider('garmin');
+    setStatusError('');
+    setStatusNotice('');
+    completeGarminOAuth({ code, state })
+      .then(async () => {
+        await refreshStatus();
+        setStatusNotice('Garmin Connect is linked! New workouts and daily metrics will sync automatically after your watch syncs with Garmin Connect.');
+      })
+      .catch((err) => {
+        setStatusError(err?.message || 'Could not complete Garmin Connect authorization.');
+      })
+      .finally(() => {
+        setBusyProvider(null);
+      });
+  }, [refreshStatus]);
 
   const minor = age?.status === 'minor_needs_guardian';
   const role = minor ? 'teen' : 'adult';
@@ -66,8 +117,6 @@ export default function GarminConnect() {
     return mine?.action === 'grant' ? mine.categories : null;
   }, [ledger, role]);
 
-  // The athlete's OWN latest share grant. A teen can withdraw their own consent even while
-  // the guardian's is pending (Counsel memo 2.3: either party can revoke, as easily as consenting).
   const myShared = useMemo(() => {
     const mine = ledger.filter((e) => e.actor_role === role && e.kind === 'share').sort((a, b) => b.recorded_at.localeCompare(a.recorded_at))[0];
     return mine?.action === 'grant' ? mine.categories : null;
@@ -79,10 +128,10 @@ export default function GarminConnect() {
 
   const consent = async (kind, categories) => {
     setBusy(true);
+    setStatusError('');
     try {
       const hash = await noticeHash(kind, role);
       await recordConsent({ kind, categories, sources: SOURCES, noticeVersion: NOTICE_VERSION, noticeHash: hash });
-      // Preview mode: keep the entry locally so the flow can be tried. The server builds the real one.
       setLedger((l) => [...l, buildLedgerEntry({ athleteEmail: user?.email || 'preview@example.com', actorRole: role, kind, action: 'grant', categories, sources: SOURCES, noticeHash: hash })]);
     } catch (err) {
       setStatusError(err?.message || 'Could not save your choice.');
@@ -100,6 +149,38 @@ export default function GarminConnect() {
       for (const r of roles) for (const k of kinds) adds.push({ actor_role: r, kind: k, action: 'revoke', categories: {}, notice_version: NOTICE_VERSION, recorded_at: now.toISOString() });
       return [...l, ...adds];
     });
+    if (kind === 'collect') {
+      refreshStatus().catch(() => {});
+    }
+  };
+
+  const handleConnectGarmin = async () => {
+    setBusyProvider('garmin');
+    setStatusError('');
+    setStatusNotice('');
+    try {
+      const res = await startGarminOAuth();
+      if (!res?.authUrl) throw new Error('Garmin authorization URL was not returned.');
+      window.location.assign(res.authUrl);
+    } catch (err) {
+      setStatusError(err?.message || 'Could not start Garmin Connect authorization.');
+      setBusyProvider(null);
+    }
+  };
+
+  const handleDisconnectGarmin = async () => {
+    setBusyProvider('garmin');
+    setStatusError('');
+    setStatusNotice('');
+    try {
+      await disconnectGarmin();
+      await refreshStatus();
+      setStatusNotice('Garmin Connect has been disconnected.');
+    } catch (err) {
+      setStatusError(err?.message || 'Could not disconnect Garmin Connect.');
+    } finally {
+      setBusyProvider(null);
+    }
   };
 
   const handleImport = (data) => {
@@ -118,16 +199,25 @@ export default function GarminConnect() {
       <div className="p-4 lg:p-6 max-w-3xl mx-auto space-y-6">
         <Card>
           <CardContent className="p-5 space-y-2">
-            <h2 className="font-semibold text-lg">Watch sync is not live yet</h2>
+            <h2 className="font-semibold text-lg">
+              {WEARABLES_BACKEND_ENABLED ? 'Garmin Watch Sync (South Carolina Pilot)' : 'Watch sync is not live yet'}
+            </h2>
             <p className="text-sm text-muted-foreground">
-              We're building automatic sync for Garmin first, then Fitbit and Pixel Watch, Apple Watch and Android Health Connect.
-              It will start as a small South Carolina pilot. Until then, export a <strong>.fit</strong> file from Garmin Connect and use <em>Import File</em> above.
+              {WEARABLES_BACKEND_ENABLED
+                ? 'Automatic Garmin Connect sync is open for our South Carolina pilot. Complete the consent steps below to link your Garmin watch, or export a .fit file and use Import File above. Fitbit/Pixel Watch, Apple Watch, and Android Health Connect are planned next.'
+                : 'We\'re building automatic sync for Garmin first, then Fitbit and Pixel Watch, Apple Watch and Android Health Connect. It will start as a small South Carolina pilot. Until then, export a .fit file from Garmin Connect and use Import File above.'}
             </p>
           </CardContent>
         </Card>
 
         {!WEARABLES_BACKEND_ENABLED && (
           <PreviewBanner>Preview: you can try the steps below, but nothing is saved and no emails are sent.</PreviewBanner>
+        )}
+        {statusNotice && (
+          <div className="flex items-start gap-2 rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 dark:border-emerald-800 px-4 py-3 text-sm text-emerald-900 dark:text-emerald-200" role="status">
+            <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
+            <span>{statusNotice}</span>
+          </div>
         )}
         {statusError && <p className="text-sm text-destructive" role="alert">{statusError}</p>}
 
@@ -153,7 +243,7 @@ export default function GarminConnect() {
           <Card>
             <CardHeader><CardTitle className="text-base">For coaches</CardTitle></CardHeader>
             <CardContent className="text-sm text-muted-foreground space-y-2">
-              <p>When watch sync launches, you'll only see what each athlete (and, for athletes under 18, their parent or guardian) chooses to share with you. Nothing is shared by default, including workout summaries.</p>
+              <p>You only see what each athlete (and, for athletes under 18, their parent or guardian) chooses to share with you. Nothing is shared by default, including workout summaries.</p>
               <p>GPS location and routes are never collected. Athletes create their own accounts and can stop sharing at any time. Shared data is for adjusting training only, not for team selection, scholarships or medical decisions, and it can't be exported.</p>
             </CardContent>
           </Card>
@@ -177,7 +267,13 @@ export default function GarminConnect() {
                 needs={{ collect: collect?.needs, share: share?.needs }} onWithdrawn={onWithdrawn}
                 mine={{ collect: !!myCollected, share: !!myShared }} />
             )}
-            <ProviderStatusList gate={gate} />
+            <ProviderStatusList
+              gate={gate}
+              connections={connections}
+              onConnectGarmin={handleConnectGarmin}
+              onDisconnectGarmin={handleDisconnectGarmin}
+              busyProvider={busyProvider}
+            />
           </>
         )}
       </div>
