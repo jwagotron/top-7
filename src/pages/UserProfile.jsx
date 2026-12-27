@@ -1,4 +1,5 @@
 import React from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
@@ -9,7 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { format } from 'date-fns';
 import {
   Mail, Calendar, Activity, MapPin, Users, Clock,
-  Shield, TrendingUp, Dumbbell, ClipboardList, UserCheck, CheckCircle2
+  Shield, TrendingUp, Dumbbell, ClipboardList, UserCheck, CheckCircle2, ChevronRight
 } from 'lucide-react';
 import { useAthleteStats } from '@/hooks/useAthleteStats';
 import { useUnits } from '@/hooks/useUnits';
@@ -51,6 +52,7 @@ function EmptyState({ message }) {
 // ── ATHLETE PROFILE ────────────────────────────────────────────────
 function AthleteProfileContent({ user }) {
   const { toDisplay, label } = useUnits();
+  const navigate = useNavigate();
 
   // ── Teams: memberships + full team metadata via service-role ──────────────
   const { data: memberships = [] } = useQuery({
@@ -143,8 +145,17 @@ function AthleteProfileContent({ user }) {
             <EmptyState message="No workout history yet" />
           ) : recentWorkouts.map(w => {
             const dist = w.distance_km ? toDisplay(w.distance_km) : null;
+            const idStr = String(w.id || '');
+            const activityId = idStr.startsWith('act-') ? idStr.slice(4) : (w.activity_id || null);
             return (
-              <div key={w.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/40 border border-border gap-3">
+              <div
+                key={w.id}
+                onClick={activityId ? () => navigate(`/activities/${activityId}`) : undefined}
+                role={activityId ? 'button' : undefined}
+                tabIndex={activityId ? 0 : undefined}
+                onKeyDown={activityId ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/activities/${activityId}`); } } : undefined}
+                className={`flex items-center justify-between p-3 rounded-lg bg-muted/40 border border-border gap-3 ${activityId ? 'cursor-pointer hover:bg-muted/70 hover:border-primary/40 transition-colors' : ''}`}
+              >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-7 h-7 rounded-full bg-secondary/10 flex items-center justify-center shrink-0">
                     <CheckCircle2 className="w-3.5 h-3.5 text-secondary" />
@@ -164,9 +175,12 @@ function AthleteProfileContent({ user }) {
                     </div>
                   </div>
                 </div>
-                <Badge variant="outline" className="text-[10px] capitalize shrink-0">
-                  {w.intensity || w.sport || '—'}
-                </Badge>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Badge variant="outline" className="text-[10px] capitalize">
+                    {w.intensity || w.sport || '—'}
+                  </Badge>
+                  {activityId && <ChevronRight className="w-4 h-4 text-muted-foreground" />}
+                </div>
               </div>
             );
           })}
