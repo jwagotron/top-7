@@ -41,7 +41,7 @@ Deno.serve(async (req) => {
       if (!Object.values(sharing).some(Boolean)) return [];
       const query: Record<string, unknown> = { user_email: email, import_status: 'imported' };
       if (from || to) query.started_at = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) };
-      const acts = await svc.Activity.filter(query, '-started_at', 200);
+      const acts = await svc.Activity.filter(query, '-started_at', 1000);
       return acts.map((a) => filterActivityForCoach(a, sharing)).filter(Boolean);
     }));
 
