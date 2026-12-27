@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { format } from 'date-fns';
-import { Activity, HeartPulse, Moon, Watch, ShieldCheck } from 'lucide-react';
+import { Activity, HeartPulse, Moon, Watch, ShieldCheck, ChevronRight, MapPin, CloudSun } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -25,6 +26,7 @@ function formatSleepHours(sec) {
 
 export default function SyncedWearablesPanel({ teamId, athletes = [], selectedAthleteEmail = null }) {
   const { toDisplay, label } = useUnits();
+  const navigate = useNavigate();
   const [localAthlete, setLocalAthlete] = useState(selectedAthleteEmail || 'all');
 
   const activeSelection = selectedAthleteEmail || localAthlete;
@@ -105,19 +107,36 @@ export default function SyncedWearablesPanel({ teamId, athletes = [], selectedAt
             </p>
           ) : (
             <ul className="divide-y divide-border">
-              {activities.slice(0, 30).map((a) => {
+              {activities.slice(0, 200).map((a) => {
                 const emailKey = String(a.user_email || '').toLowerCase();
                 const athleteLabel = athleteNameByEmail.get(emailKey) || a.user_email || 'Athlete';
                 const distKm = (a.distance_m || 0) / 1000;
                 const distDisplay = distKm > 0 ? `${(Math.round(toDisplay(distKm) * 10) / 10).toFixed(1)} ${label}` : null;
                 const started = a.started_at ? format(new Date(a.started_at), 'MMM d, h:mm a') : '';
                 return (
-                  <li key={a.id || `${a.user_email}-${a.started_at}`} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                  <li
+                    key={a.id || `${a.user_email}-${a.started_at}`}
+                    onClick={() => a.id && navigate(`/activities/${a.id}`)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => { if (a.id && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); navigate(`/activities/${a.id}`); } }}
+                    className="py-3 px-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors cursor-pointer flex flex-wrap items-center justify-between gap-2"
+                  >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium text-sm">{athleteLabel}</span>
                         {a.sport && <Badge variant="secondary" className="text-[10px] capitalize">{a.sport}</Badge>}
                         {a.provider && <Badge variant="outline" className="text-[10px] capitalize">{a.provider}</Badge>}
+                        {a.location_label && (
+                          <span className="text-[11px] text-muted-foreground inline-flex items-center gap-0.5">
+                            <MapPin className="w-3 h-3" />{a.location_label}
+                          </span>
+                        )}
+                        {a.weather?.temp_f != null && (
+                          <span className="text-[11px] text-muted-foreground inline-flex items-center gap-0.5">
+                            <CloudSun className="w-3 h-3" />{Math.round(a.weather.temp_f)}°F
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-muted-foreground mt-0.5 truncate">
                         {a.title || 'Synced Workout'}{started ? ` · ${started}` : ''}
@@ -127,6 +146,7 @@ export default function SyncedWearablesPanel({ teamId, athletes = [], selectedAt
                       {distDisplay && <span>{distDisplay}</span>}
                       {a.elapsed_sec ? <span className="text-muted-foreground">{formatDuration(a.elapsed_sec)}</span> : null}
                       {a.avg_hr ? <span className="text-muted-foreground">{Math.round(a.avg_hr)} bpm</span> : null}
+                      <ChevronRight className="w-4 h-4 text-muted-foreground" />
                     </div>
                   </li>
                 );
