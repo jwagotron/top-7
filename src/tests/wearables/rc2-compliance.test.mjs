@@ -47,9 +47,9 @@ const ATHLETE = 'teen+t7test@stratagemims.com';
 const GUARDIAN = 'parent+t7test@example.com';
 const COACH = 'coach+t7test@stratagemims.com';
 
-test('feature flags stay safe (backend off, synthetic only) and operator details populated', () => {
-  assert.equal(WEARABLES_BACKEND_ENABLED, false);
-  assert.equal(SYNTHETIC_DATA_ONLY, true);
+test('feature flags reflect SC pilot enabled state and operator details populated', () => {
+  assert.equal(WEARABLES_BACKEND_ENABLED, true);
+  assert.equal(SYNTHETIC_DATA_ONLY, false);
   assert.equal(OPERATOR_NAME, 'Stratagem Holdings, LLC');
   assert.equal(OPERATOR_ADDRESS, '318 Lawtonwood Ln, Roebuck, SC 29376');
   assert.equal(OPERATOR_CONTACT_EMAIL, 'dan@stratagemims.com');
