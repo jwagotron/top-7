@@ -97,6 +97,32 @@ function base(fields) {
     import_status: 'imported',
   };
   a.avg_pace_sec_per_km = num(fields.avg_pace_sec_per_km) ?? paceSecPerKm(a.distance_m, a.moving_sec || a.elapsed_sec);
+  const optionalNumerics = [
+    ['max_cadence', 0],
+    ['best_pace_sec_per_km', 1],
+    ['elevation_loss_m', 1],
+    ['min_elevation_m', 1],
+    ['max_elevation_m', 1],
+    ['aerobic_te', 1],
+    ['avg_stride_length_m', 2],
+    ['avg_vertical_oscillation_cm', 1],
+    ['avg_vertical_ratio', 1],
+    ['avg_ground_contact_ms', 0],
+    ['avg_gap_sec_per_km', 1],
+    ['avg_power_w', 0],
+    ['max_power_w', 0],
+    ['normalized_power_w', 0],
+    ['training_stress_score', 1],
+    ['steps', 0],
+    ['body_battery_drain', 0],
+    ['lap_count', 0],
+    ['best_lap_sec', 1],
+  ];
+  for (const [key, digits] of optionalNumerics) {
+    const v = num(fields[key]);
+    if (v !== null) a[key] = round(v, digits);
+  }
+  if (fields.detail_level) a.detail_level = fields.detail_level;
   if (!a.title) a.title = `${a.sport === 'run' ? 'Run' : a.sport.charAt(0).toUpperCase() + a.sport.slice(1)}`;
   return a;
 }
@@ -104,6 +130,12 @@ function base(fields) {
 /** Garmin Activity API summary (push). PROVISIONAL field names. */
 export function normalizeGarminActivity(summary, userEmail) {
   if (!summary || summary.startTimeInSeconds == null) throw new Error('Garmin summary missing startTimeInSeconds');
+  const maxSpeed = num(summary.maxSpeedInMetersPerSecond);
+  const bestPace = num(summary.bestPaceInSecondsPerKilometer)
+    ?? (summary.maxPaceInMinutesPerKilometer ? num(summary.maxPaceInMinutesPerKilometer) * 60 : null)
+    ?? (maxSpeed && maxSpeed > 0.3 ? 1000 / maxSpeed : null);
+  const rawStride = num(summary.averageStrideLength);
+  const strideM = rawStride != null ? (rawStride > 5 ? rawStride / 100 : rawStride) : null;
   return base({
     user_email: userEmail,
     provider: 'garmin',
@@ -117,11 +149,30 @@ export function normalizeGarminActivity(summary, userEmail) {
     distance_m: summary.distanceInMeters,
     avg_hr: summary.averageHeartRateInBeatsPerMinute,
     max_hr: summary.maxHeartRateInBeatsPerMinute,
-    avg_cadence: summary.averageRunCadenceInStepsPerMinute,
+    avg_cadence: summary.averageRunCadenceInStepsPerMinute ?? summary.averageBikeCadenceInRoundsPerMinute,
+    max_cadence: summary.maxRunCadenceInStepsPerMinute ?? summary.maxBikeCadenceInRoundsPerMinute,
     calories: summary.activeKilocalories,
     elevation_gain_m: summary.totalElevationGainInMeters,
+    elevation_loss_m: summary.totalElevationLossInMeters,
+    min_elevation_m: summary.minElevationInMeters,
+    max_elevation_m: summary.maxElevationInMeters,
+    aerobic_te: summary.aerobicTrainingEffect,
+    avg_stride_length_m: strideM,
+    avg_vertical_oscillation_cm: summary.averageVerticalOscillation,
+    avg_vertical_ratio: summary.averageVerticalRatio,
+    avg_ground_contact_ms: summary.averageGroundContactTime,
+    avg_gap_sec_per_km: summary.averageGradeAdjustedPaceInSecondsPerKilometer,
+    avg_power_w: summary.averagePowerInWatts,
+    max_power_w: summary.maxPowerInWatts,
+    normalized_power_w: summary.normalizedPowerInWatts,
+    training_stress_score: summary.trainingStressScore,
+    steps: summary.steps,
+    body_battery_drain: summary.bodyBatteryDrain,
+    lap_count: summary.numberOfLaps,
+    best_lap_sec: summary.bestLapDurationInSeconds,
     device_name: summary.deviceName,
     avg_pace_sec_per_km: summary.averagePaceInMinutesPerKilometer ? summary.averagePaceInMinutesPerKilometer * 60 : null,
+    best_pace_sec_per_km: bestPace,
   });
 }
 
