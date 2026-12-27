@@ -1,20 +1,26 @@
 // @ts-nocheck
-// DRAFT — NOT DEPLOYED. Garmin Connect Push Webhook Receiver (Activity API + Health API + Deregistration + Permissions).
+// Garmin Connect Push Webhook Receiver (Activity API + Activity Details + Health API + Deregistration + Permissions).
 // Strict guardrails:
-// - Blocked completely while WEARABLES_BACKEND_ENABLED === false.
-// - Restricts ingestion to synthetic test accounts while SYNTHETIC_DATA_ONLY === true.
+// - Authenticates garmin-client-id header BEFORE feature gate (fails closed).
 // - Checks effective COLLECT consent on every summary; logs skipped_no_consent and stores nothing if absent.
-// - Strips all GPS/location/route/sample fields before storing anything (Counsel no-GPS rule).
+// - Strips all GPS/location/route/coordinate fields before storing anything (Counsel no-GPS rule).
+// - Extracts coarse city/county from activity title only (zero GPS) for Open-Meteo historical weather.
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
 import {
   assertWearablesAllowed,
   parseGarminPushPayload,
   normalizeGarminActivitySummary,
+  normalizeGarminActivityDetail,
   normalizeGarminDailySummary,
   normalizeGarminSleepSummary,
   normalizeGarminHrvSummary,
+  normalizeGarminStressSummary,
   verifyGarminWebhookClientId,
 } from '../../shared/wearables/garmin.js';
+import {
+  extractLocationLabelFromTitle,
+  fetchHistoricalWeatherForPlace,
+} from '../../shared/wearables/weather.js';
 import { consentFor } from '../../shared/wearablesServer.ts';
 
 async function findConnectionByGarminUser(svc, garminUserId) {
@@ -27,12 +33,14 @@ async function findConnectionByGarminUser(svc, garminUserId) {
   return rows[0] || null;
 }
 
+const METRIC_ID_TYPES = ['daily', 'sleep', 'hrv', 'stress'];
+
 function mergeMetricExternalId(existingId, incomingId, metricType) {
   const parts = new Map();
   if (existingId) {
     for (const seg of String(existingId).split('|')) {
       const idx = seg.indexOf(':');
-      if (idx > 0 && ['daily', 'sleep', 'hrv'].includes(seg.slice(0, idx))) {
+      if (idx > 0 && METRIC_ID_TYPES.includes(seg.slice(0, idx))) {
         parts.set(seg.slice(0, idx), seg.slice(idx + 1));
       } else if (seg) {
         parts.set('daily', seg);
@@ -45,7 +53,7 @@ function mergeMetricExternalId(existingId, incomingId, metricType) {
     parts.set(metricType, str.startsWith(prefix) ? str.slice(prefix.length) : str);
   }
   if (parts.size === 0) return null;
-  return ['daily', 'sleep', 'hrv']
+  return METRIC_ID_TYPES
     .filter((k) => parts.has(k))
     .map((k) => `${k}:${parts.get(k)}`)
     .join('|');
@@ -68,6 +76,19 @@ async function upsertDailyMetric(svc, metric, metricType = 'daily') {
   }
   await svc.DailyMetric.create(patch);
   return 'created';
+}
+
+async function enrichActivityLocationAndWeather(normalized) {
+  const locationLabel = extractLocationLabelFromTitle(normalized.title);
+  if (!locationLabel) return normalized;
+  normalized.location_label = locationLabel;
+  const weather = await fetchHistoricalWeatherForPlace({
+    locationLabel,
+    startedAt: normalized.started_at,
+    utcOffsetSec: normalized.utc_offset_sec || 0,
+  });
+  if (weather) normalized.weather = weather;
+  return normalized;
 }
 
 Deno.serve(async (req) => {
@@ -104,11 +125,25 @@ Deno.serve(async (req) => {
       deregistrations: 0,
       permissionUpdates: 0,
       activitiesStored: 0,
+      activityDetailsStored: 0,
       metricsStored: 0,
       duplicates: 0,
       skippedNoConsent: 0,
       skippedSyntheticGate: 0,
+      unhandledKeys: batches.unhandledKeys.length,
     };
+
+    // Log unhandled top-level webhook key names ONLY (no payload data) so we can verify what Garmin pushes.
+    if (batches.unhandledKeys.length > 0) {
+      await svc.SyncEvent.create({
+        provider: 'garmin',
+        event_type: 'webhook_received',
+        received_at: nowIso,
+        processed_at: nowIso,
+        processing_status: 'success',
+        payload_summary: JSON.stringify({ unhandledKeys: batches.unhandledKeys.slice(0, 30) }),
+      });
+    }
 
     // 1. Deregistration notifications (OAuth spec §7)
     for (const item of batches.deregistrations) {
@@ -203,6 +238,8 @@ Deno.serve(async (req) => {
         normalized.max_hr = null;
         normalized.hr_zones = null;
       }
+      normalized.detail_level = normalized.detail_level || 'summary';
+      await enrichActivityLocationAndWeather(normalized);
       const dupes = normalized.external_id
         ? await svc.Activity.filter({ user_email: normalized.user_email, provider: 'garmin', external_id: normalized.external_id }, '-created_date', 1)
         : [];
@@ -224,11 +261,80 @@ Deno.serve(async (req) => {
       stats.activitiesStored += 1;
     }
 
-    // 4. Health API summaries (dailies, sleeps, hrv — no GPS)
+    // 3b. Activity Details pushes (non-GPS laps + downsampled samples; zero lat/lon)
+    for (const raw of batches.activityDetails) {
+      const garminUid = raw?.userId ?? raw?.summary?.userId;
+      const ctx = await loadEligibleUser(garminUid);
+      if (!ctx) continue;
+      const cats = ctx.consent.collect.categories;
+      if (!cats.workouts && !cats.heart_rate) {
+        stats.skippedNoConsent += 1;
+        continue;
+      }
+      let detail;
+      try {
+        detail = normalizeGarminActivityDetail(raw, ctx.conn.user_email);
+      } catch {
+        continue;
+      }
+      if (!cats.heart_rate) {
+        detail.laps = detail.laps.map(({ avg_hr: _a, max_hr: _m, ...rest }) => rest);
+        detail.samples = detail.samples.map(({ hr: _h, ...rest }) => rest);
+      }
+
+      // Link to matching Activity (or create from embedded summary if detail arrived first)
+      const candidates = await svc.Activity.filter(
+        { user_email: detail.user_email, provider: 'garmin', external_id: detail.external_id },
+        '-created_date',
+        1,
+      );
+      let parentActivity = candidates[0] || null;
+      if (!parentActivity && raw?.summary?.startTimeInSeconds != null) {
+        const summaryNorm = normalizeGarminActivitySummary(raw.summary, ctx.conn.user_email);
+        if (!cats.heart_rate) {
+          summaryNorm.avg_hr = null;
+          summaryNorm.max_hr = null;
+          summaryNorm.hr_zones = null;
+        }
+        summaryNorm.detail_level = 'full';
+        if (detail.laps.length > 0 && !summaryNorm.lap_count) summaryNorm.lap_count = detail.laps.length;
+        await enrichActivityLocationAndWeather(summaryNorm);
+        parentActivity = await svc.Activity.create(summaryNorm);
+        stats.activitiesStored += 1;
+      }
+      if (!parentActivity) continue;
+
+      const existingDetails = await svc.ActivityDetail.filter(
+        { user_email: detail.user_email, activity_id: parentActivity.id },
+        '-created_date',
+        1,
+      );
+      const record = {
+        activity_id: parentActivity.id,
+        user_email: detail.user_email,
+        external_id: detail.external_id,
+        provider: 'garmin',
+        laps: detail.laps,
+        samples: detail.samples,
+      };
+      if (existingDetails[0]) {
+        await svc.ActivityDetail.update(existingDetails[0].id, record);
+      } else {
+        await svc.ActivityDetail.create(record);
+      }
+      const actPatch = { detail_level: 'full' };
+      if (detail.laps.length > 0 && !parentActivity.lap_count) actPatch.lap_count = detail.laps.length;
+      await svc.Activity.update(parentActivity.id, actPatch);
+      await svc.DeviceConnection.update(ctx.conn.id, { last_sync_at: nowIso });
+      stats.activityDetailsStored += 1;
+    }
+
+    // 4. Health API summaries (dailies, sleeps, hrv, stressDetails — no GPS)
     const healthBatches = [
       { type: 'daily', items: batches.dailies, norm: normalizeGarminDailySummary, needs: (c) => c.workouts || c.hrv || c.readiness },
       { type: 'sleep', items: batches.sleeps, norm: normalizeGarminSleepSummary, needs: (c) => c.sleep },
       { type: 'hrv', items: batches.hrv, norm: normalizeGarminHrvSummary, needs: (c) => c.hrv },
+      { type: 'stress', items: batches.stressDetails, norm: normalizeGarminStressSummary, needs: (c) => c.readiness || c.workouts },
     ];
     for (const batch of healthBatches) {
       for (const raw of batch.items) {
