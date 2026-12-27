@@ -1,0 +1,85 @@
+{
+  "name": "ActivityDetail",
+  "type": "object",
+  "properties": {
+    "activity_id": {
+      "type": "string",
+      "description": "ID of the parent Activity record"
+    },
+    "user_email": {
+      "type": "string",
+      "description": "Athlete email (lowercase)"
+    },
+    "external_id": {
+      "type": "string",
+      "description": "Provider activity/summary ID"
+    },
+    "provider": {
+      "type": "string",
+      "enum": [
+        "garmin",
+        "google_health",
+        "apple_health",
+        "health_connect",
+        "fit_import",
+        "gpx_import",
+        "manual"
+      ],
+      "default": "garmin"
+    },
+    "laps": {
+      "type": "array",
+      "description": "Non-GPS lap/split summaries",
+      "items": {
+        "type": "object"
+      }
+    },
+    "samples": {
+      "type": "array",
+      "description": "Downsampled non-GPS time-series samples (t, d, hr, pace, cadence, elev, power, stride_m, gct_ms, vo_cm)",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": [
+    "activity_id",
+    "user_email"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "data.user_email": "{{user.email}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "$or": [
+        {
+          "data.user_email": "{{user.email}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    }
+  }
+}
