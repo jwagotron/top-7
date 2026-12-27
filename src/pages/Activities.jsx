@@ -65,7 +65,7 @@ export default function Activities() {
 
   const { data: activities = [], isLoading } = useQuery({
     queryKey: ['my-activities', user?.email],
-    queryFn: () => base44.entities.Activity.filter({ user_email: user?.email }, '-started_at', 200),
+    queryFn: () => base44.entities.Activity.filter({ user_email: user?.email }, '-started_at', 1000),
     enabled: !!user,
   });
 

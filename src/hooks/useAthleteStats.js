@@ -1,6 +1,8 @@
 /**
  * Single source of truth for an athlete's completed workout data.
- * Used by Dashboard and Analytics to guarantee consistent values.
+ * Used by Dashboard, Analytics and Profile to guarantee consistent values.
+ * Includes manual Workout logs, completed planned workouts, and synced
+ * wearable Activity records (e.g. Garmin).
  */
 import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
@@ -12,6 +14,10 @@ import { parseDateOnly } from '@/lib/dateUtils';
 import { useCompletions } from '@/hooks/useCompletions';
 import { useAssignedPlan } from '@/hooks/useAssignedPlan';
 import { useUnits } from '@/hooks/useUnits';
+import { buildCompletedItems, ACTIVITY_STATS_LIMIT } from '@/lib/athleteActivityStats';
+
+// Re-export pure helpers for callers/tests that want them.
+export { buildCompletedItems, activityToCompletedItem, activitiesToCompletedItems, activityLocalDate } from '@/lib/athleteActivityStats';
 
 export function useAthleteStats(athleteEmail) {
   const { plannedWorkouts } = useAssignedPlan();
@@ -26,8 +32,29 @@ export function useAthleteStats(athleteEmail) {
     staleTime: 0,
   });
 
+  // Synced wearable activities (Garmin etc.). Athletes can read their own rows via RLS.
+  // Any failure (entity unavailable, permission error) falls back to [] so manual logs still render.
+  const { data: syncedActivities = [] } = useQuery({
+    queryKey: ['athlete-activities', athleteEmail],
+    queryFn: async () => {
+      try {
+        const rows = await base44.entities.Activity.filter(
+          { user_email: athleteEmail, import_status: 'imported' },
+          '-started_at',
+          ACTIVITY_STATS_LIMIT,
+        );
+        return Array.isArray(rows) ? rows : [];
+      } catch (err) {
+        console.warn('[useAthleteStats] Could not load synced activities:', err?.message || err);
+        return [];
+      }
+    },
+    enabled: !!athleteEmail,
+    staleTime: 0,
+  });
+
   // ── Build unified "workout-like" items from ALL completed records ──────────
-  const completedWorkoutItems = buildCompletedItems(completions, plannedWorkouts, manualWorkouts);
+  const completedWorkoutItems = buildCompletedItems(completions, plannedWorkouts, manualWorkouts, syncedActivities);
 
   // ── This week slice ────────────────────────────────────────────────────────
   const now = new Date();
@@ -105,36 +132,4 @@ export function useAthleteStats(athleteEmail) {
     completedWorkoutItems,
     buildVolumeSeries,
   };
-}
-
-/**
- * Merges manual Workout entity records with WorkoutCompletion records
- * into a unified array of objects shaped like:
- *   { id, title, sport, date, distance_km, duration_minutes, intensity, ... }
- */
-function buildCompletedItems(completions, plannedWorkouts, manualWorkouts) {
-  // IDs of planned workouts that already have a manual log
-  const manualCoveredIds = new Set(manualWorkouts.map(w => w.planned_workout_id).filter(Boolean));
-
-  const fromCompletions = completions
-    .filter(c => c.status === 'completed')
-    .map(c => {
-      // Skip if a manual workout already covers this planned workout
-      if (manualCoveredIds.has(c.planned_workout_id)) return null;
-      const pw = plannedWorkouts.find(p => p.id === c.planned_workout_id);
-      if (!pw) return null;
-      return {
-        id: `comp-${c.id}`,
-        title: pw.title,
-        sport: pw.sport,
-        date: c.scheduled_date || pw.scheduled_date,
-        distance_km: pw.target_distance_km || 0,
-        duration_minutes: pw.target_duration_minutes || 0,
-        intensity: pw.intensity,
-        _fromCompletion: true,
-      };
-    })
-    .filter(Boolean);
-
-  return [...manualWorkouts, ...fromCompletions];
 }
