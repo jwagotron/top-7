@@ -171,3 +171,9 @@ export async function getAthleteSyncedWellness({ athleteEmail, from, to }) {
   });
 }
 
+/** Full workout detail (activity summary, non-GPS laps/samples, previous-night health & readiness). */
+export async function getActivityDetail({ activityId }) {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, activity: null, detail: null, previousNightMetric: null, readinessSummary: null };
+  return invoke('getActivityDetail', { activity_id: activityId });
+}
+

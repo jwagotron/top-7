@@ -60,6 +60,7 @@ const Analytics      = lazyWithReload(() => import('@/pages/Analytics'));
 const Goals          = lazyWithReload(() => import('@/pages/Goals'));
 const CoachPanel     = lazyWithReload(() => import('@/pages/CoachPanel'));
 const Activities     = lazyWithReload(() => import('@/pages/Activities'));
+const ActivityDetail = lazyWithReload(() => import('@/pages/ActivityDetail'));
 const GarminConnect  = lazyWithReload(() => import('@/pages/GarminConnect'));
 const WorkoutBuilder = lazyWithReload(() => import('@/pages/WorkoutBuilder'));
 const AthleteProfile = lazyWithReload(() => import('@/pages/AthleteProfile'));
@@ -198,6 +199,7 @@ function AnimatedRoutes() {
                 <Route element={<AppLayout />}>
                   <Route path="/plans" element={<TrainingPlans />} />
                   <Route path="/activities" element={<Activities />} />
+                  <Route path="/activities/:id" element={<ActivityDetail />} />
                 </Route>
                 <Route path="*" element={<Navigate to={defaultRoute} replace />} />
               </Routes>

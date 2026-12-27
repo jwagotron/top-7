@@ -276,7 +276,16 @@ export default function Dashboard() {
               const SportIcon = sportIcons[w.sport] || CircleDot;
               const hasDetail = !!(w.distance_km || w.duration_minutes);
               return (
-                <button key={w.id} type="button" onClick={() => setSelectedWorkout(w)}
+                <button key={w.id} type="button" onClick={() => {
+                  const idStr = String(w.id || '');
+                  if (idStr.startsWith('act-')) {
+                    navigate(`/activities/${idStr.slice(4)}`);
+                  } else if (w.activity_id) {
+                    navigate(`/activities/${w.activity_id}`);
+                  } else {
+                    setSelectedWorkout(w);
+                  }
+                }}
                   className="w-full flex items-start gap-3 p-3 rounded-xl bg-background/60 border border-border/30 hover:bg-background/90 active:scale-[0.99] transition-all duration-150 text-left">
                   <div className="w-9 h-9 rounded-lg bg-secondary/10 flex items-center justify-center shrink-0 mt-0.5">
                     <SportIcon className="w-4 h-4 text-secondary" />
