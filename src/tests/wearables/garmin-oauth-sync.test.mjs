@@ -41,23 +41,29 @@ const TEST_KEY_B64 = Buffer.alloc(32, 7).toString('base64');
 
 // ---------- Feature-flag & synthetic-account gating ----------
 
-test('standing guardrails keep live wearables sync OFF and synthetic-only ON', () => {
-  assert.equal(WEARABLES_BACKEND_ENABLED, false);
-  assert.equal(SYNTHETIC_DATA_ONLY, true);
+test('pilot flags enable wearables backend for SC pilot while preserving gate checks', () => {
+  assert.equal(WEARABLES_BACKEND_ENABLED, true);
+  assert.equal(SYNTHETIC_DATA_ONLY, false);
 
-  const blockedDefault = assertWearablesAllowed({ userEmail: 'runner+t7test@example.com' });
-  assert.equal(blockedDefault.allowed, false);
-  assert.equal(blockedDefault.status, 503);
-  assert.equal(blockedDefault.reason, 'wearables_backend_disabled');
+  const allowedPilotUser = assertWearablesAllowed({ userEmail: 'real.athlete@school.edu' });
+  assert.equal(allowedPilotUser.allowed, true);
 
-  const blockedRealUser = assertWearablesAllowed({
+  const blockedWhenOff = assertWearablesAllowed({
+    userEmail: 'runner+t7test@example.com',
+    backendEnabled: false,
+  });
+  assert.equal(blockedWhenOff.allowed, false);
+  assert.equal(blockedWhenOff.status, 503);
+  assert.equal(blockedWhenOff.reason, 'wearables_backend_disabled');
+
+  const blockedRealUserWhenSyntheticOnly = assertWearablesAllowed({
     userEmail: 'real.athlete@school.edu',
     backendEnabled: true,
     syntheticOnly: true,
   });
-  assert.equal(blockedRealUser.allowed, false);
-  assert.equal(blockedRealUser.status, 403);
-  assert.equal(blockedRealUser.reason, 'synthetic_data_only');
+  assert.equal(blockedRealUserWhenSyntheticOnly.allowed, false);
+  assert.equal(blockedRealUserWhenSyntheticOnly.status, 403);
+  assert.equal(blockedRealUserWhenSyntheticOnly.reason, 'synthetic_data_only');
 
   const allowedTestUser = assertWearablesAllowed({
     userEmail: 'dan+top7test@stratagemims.com',
