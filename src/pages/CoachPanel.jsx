@@ -17,7 +17,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AthleteGroupManager from '@/components/coach/AthleteGroupManager';
 import AthleteFeedbackList from '@/components/coach/AthleteFeedbackList';
-import { Plus, Users, Calendar, CheckCircle2, TrendingUp, MessageSquare } from 'lucide-react';
+import SyncedWearablesPanel from '@/components/coach/SyncedWearablesPanel';
+import { Plus, Users, Calendar, CheckCircle2, TrendingUp, MessageSquare, Watch } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUnits } from '@/hooks/useUnits';
 import usePullToRefresh from '@/hooks/usePullToRefresh';
@@ -66,6 +67,8 @@ export default function CoachPanel() {
       qc.invalidateQueries({ queryKey: ['planned-workouts'], exact: false }),
       qc.invalidateQueries({ queryKey: ['coach-completions'], exact: false }),
       qc.invalidateQueries({ queryKey: ['team-feedback'], exact: false }),
+      qc.invalidateQueries({ queryKey: ['team-synced-activities'], exact: false }),
+      qc.invalidateQueries({ queryKey: ['athlete-synced-wellness'], exact: false }),
     ]);
   }, [qc, refetchTeams]);
   const ptr = usePullToRefresh(handleRefresh, { path: '/coach' });
@@ -305,6 +308,9 @@ export default function CoachPanel() {
                   <TabsTrigger value="feedback" className="text-xs px-3 gap-1">
                     <MessageSquare className="w-3.5 h-3.5" /> Feedback
                   </TabsTrigger>
+                  <TabsTrigger value="synced" className="text-xs px-3 gap-1">
+                    <Watch className="w-3.5 h-3.5" /> Synced Data
+                  </TabsTrigger>
                 </TabsList>
 
               {/* WORKOUTS TAB */}
@@ -397,6 +403,15 @@ export default function CoachPanel() {
                   teamId={effectiveTeamId}
                   plannedWorkouts={plannedWorkouts}
                   athleteEmail={selectedAthleteEmail}
+                />
+              </TabsContent>
+
+              {/* SYNCED WEARABLES TAB */}
+              <TabsContent value="synced" className="mt-0">
+                <SyncedWearablesPanel
+                  teamId={effectiveTeamId}
+                  athletes={normalizedAthletes}
+                  selectedAthleteEmail={selectedAthleteEmail}
                 />
               </TabsContent>
 
