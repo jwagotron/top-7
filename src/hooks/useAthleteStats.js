@@ -1,6 +1,8 @@
 /**
  * Single source of truth for an athlete's completed workout data.
- * Used by Dashboard and Analytics to guarantee consistent values.
+ * Used by Dashboard, Analytics and Profile to guarantee consistent values.
+ * Includes manual Workout logs, completed planned workouts, and synced
+ * wearable Activity records (e.g. Garmin).
  */
 import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
@@ -12,6 +14,10 @@ import { parseDateOnly } from '@/lib/dateUtils';
 import { useCompletions } from '@/hooks/useCompletions';
 import { useAssignedPlan } from '@/hooks/useAssignedPlan';
 import { useUnits } from '@/hooks/useUnits';
+import { buildCompletedItems, ACTIVITY_STATS_LIMIT } from '@/lib/athleteActivityStats';
+
+// Re-export pure helpers for callers/tests that want them.
+export { buildCompletedItems, activityToCompletedItem, activitiesToCompletedItems, activityLocalDate } from '@/lib/athleteActivityStats';
 
 export function useAthleteStats(athleteEmail) {
   const { plannedWorkouts } = useAssignedPlan();
@@ -26,8 +32,29 @@ export function useAthleteStats(athleteEmail) {
     staleTime: 0,
   });
 
+  // Synced wearable activities (Garmin etc.). Athletes can read their own rows via RLS.
+  // Any failure (entity unavailable, permission error) falls back to [] so manual logs still render.
+  const { data: syncedActivities = [] } = useQuery({
+    queryKey: ['athlete-activities', athleteEmail],
+    queryFn: async () => {
+      try {
+        const rows = await base44.entities.Activity.filter(
+          { user_email: athleteEmail, import_status: 'imported' },
+          '-started_at',
+          ACTIVITY_STATS_LIMIT,
+        );
+        return Array.isArray(rows) ? rows : [];
+      } catch (err) {
+        console.warn('[useAthleteStats] Could not load synced activities:', err?.message || err);
+        return [];
+      }
+    },
+    enabled: !!athleteEmail,
+    staleTime: 0,
+  });
+
   // ── Build unified "workout-like" items from ALL completed records ──────────
-  const completedWorkoutItems = buildCompletedItems(completions, plannedWorkouts, manualWorkouts);
+  const completedWorkoutItems = buildCompletedItems(completions, plannedWorkouts, manualWorkouts, syncedActivities);
 
   // ── This week slice ────────────────────────────────────────────────────────
   const now = new Date();
