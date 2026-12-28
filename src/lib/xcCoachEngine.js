@@ -505,7 +505,38 @@ function normalizeLevel(value) {
   return v === 'lower' || v === 'higher' ? v : 'standard';
 }
 const LEVEL_NAMES = { lower: 'Lower', standard: 'Standard', higher: 'Higher' };
-const HS_WEEKLY_CAP_MI = { beginner: 25, intermediate: 40, varsity: 55 };
+
+// Five-level mileage / volume scale. Legacy 'lower'/'higher' map onto 'low'/'high'.
+export const MILEAGE_LEVELS = ['very_low', 'low', 'standard', 'high', 'very_high'];
+const MILEAGE_NAMES = { very_low: 'Very Low', low: 'Low', standard: 'Standard', high: 'High', very_high: 'Very High' };
+function normalizeMileageLevel(value) {
+  const v = String(value ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (v === 'lower') return 'low';
+  if (v === 'higher') return 'high';
+  return MILEAGE_LEVELS.includes(v) ? v : 'standard';
+}
+const SINGLE_VOLUME_FACTORS = { very_low: 0.65, low: 0.82, standard: 1, high: 1.25, very_high: 1.55 };
+const PLAN_MILEAGE_FACTORS = { very_low: 0.62, low: 0.80, standard: 1, high: 1.25, very_high: 1.70 };
+// Upper weekly limits for high school runners. High enough that Very High and a
+// coach's custom peak target are not choked for experienced varsity runners.
+const HS_WEEKLY_CAP_MI = { beginner: 35, intermediate: 52, varsity: 80 };
+const CUSTOM_WEEKLY_MIN_MI = 8;
+const CUSTOM_WEEKLY_MAX_MI = 80;
+const CUSTOM_SINGLE_MIN_MI = 1;
+const CUSTOM_SINGLE_MAX_MI = 20;
+const SINGLE_DAY_CAP_MI = { beginner: 8, intermediate: 12, varsity: 16 };
+
+function parsePositive(value) {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
+function pctText(factor) {
+  const pct = Math.round(Math.abs(factor - 1) * 100);
+  return (factor < 1 ? '-' : '+') + pct + '%';
+}
+function fmtMi(n) { return (Math.round(n * 10) / 10).toString(); }
 
 function adjustedPace(zones, key, intensity, units) {
   const z = zoneOf(zones, key);
@@ -527,7 +558,7 @@ function prescribeAdjustedWorkout(base, { distanceKm, intensity = 'standard', zo
   const level = protectedRecovery ? 'lower' : intensity;
   const p = (key) => adjustedPace(zones, key, level, units);
   const easy = paceText(zones, 'easy');
-  const ratio = Math.min(1.5, Math.max(0.5, w.distanceKm / base.distanceKm));
+  const ratio = Math.min(2.2, Math.max(0.4, w.distanceKm / base.distanceKm));
   const lower = level === 'lower';
   const higher = level === 'higher';
 
@@ -535,10 +566,14 @@ function prescribeAdjustedWorkout(base, { distanceKm, intensity = 'standard', zo
   let warm = 0;
   if (structured) {
     warm = mi(w.kind === 'fartlek' ? 1 : w.kind === 'tempo' ? (exp === 'beginner' ? 1 : 1.5) : 1.5);
-    // Keep warm-up and cool-down unchanged unless a short session needs a modest trim.
+    // Keep warm-up and cool-down unchanged for modest changes; scale them for much
+    // bigger or smaller sessions, and trim them when a short session needs it.
     const originalWarm = warm;
+    if (ratio >= 1.2) warm = warm * Math.min(1.5, 1 + (ratio - 1) * 0.6);
+    else if (ratio <= 0.85) warm = warm * Math.max(0.7, ratio + 0.1);
     warm = Math.min(warm, w.distanceKm * 0.3);
-    if (warm === originalWarm && !(skipTypes.has('strides') && /strides/.test(base.warmup || ''))) {
+    warm = roundDist(warm, units);
+    if (Math.abs(warm - originalWarm) < 0.01 && !(skipTypes.has('strides') && /strides/.test(base.warmup || ''))) {
       w.warmup = base.warmup;
       w.cooldown = base.cooldown;
     } else {
