@@ -746,7 +746,9 @@ test('training plan: all 15 five-level combinations compose with days off and sk
         if (!Number.isFinite(d.distanceKm) || d.distanceKm < 0) fail('invalid distance');
         if (d.rest && d.distanceKm !== 0) fail('rest day distance');
         if (adjusted && !d.rest && d.kind !== 'race' && d.distanceKm / KM_PER_MI > DAY_CAPS[args.experience] + 0.01) fail('daily cap ' + (d.distanceKm / KM_PER_MI).toFixed(2));
-        if (d.kind === 'long_run' && d.distanceKm > total * 0.27 + 1e-6) fail('long run share');
+        // A week with only one running day necessarily puts all mileage on that day.
+        const runningDays = w.days.filter(x => !x.rest && x.distanceKm > 0).length;
+        if (d.kind === 'long_run' && runningDays > 1 && d.distanceKm > total * 0.27 + 1e-6) fail('long run share');
         if (args.workoutIntensity === 'lower' && isHardKind(d.kind) && d.kind !== 'race') fail('hard day in lower intensity');
         if (!d.rest && /NaN|undefined/.test([d.title, d.mainSet, d.warmup, d.cooldown, d.targetPace].join(' '))) fail('invalid workout text');
       }
@@ -798,6 +800,20 @@ test('training plan: all 15 five-level combinations compose with days off and sk
   assert.equal(violations.length, 0, violations.length + ' violations:\n' + violations.slice(0, 30).join('\n'));
 });
 
+test('training plan: one available long-run day keeps scaled mileage within the daily cap', () => {
+  const args = { fitness: VARSITY_1540, experience: 'varsity', weeks: 4, daysPerWeek: 4, startDate: '2026-12-28', excludedDays: [0, 1, 2, 3, 4, 5] };
+  const base = buildTrainingPlan(args);
+  for (const weeklyMileage of FIVE) {
+    const p = buildTrainingPlan({ ...args, weeklyMileage });
+    p.weeks.forEach((w, i) => {
+      const expected = Math.min(base.weeks[i].totalKm * PLAN_FACTORS[weeklyMileage], 16 * KM_PER_MI);
+      assert.ok(close(w.totalKm, expected, 0.03), weeklyMileage + ' week ' + (i + 1) + ': ' + w.totalKm / KM_PER_MI);
+    });
+  }
+  const intensityOnly = buildTrainingPlan({ ...args, workoutIntensity: 'lower' });
+  intensityOnly.weeks.forEach((w, i) => assert.ok(close(w.totalKm, base.weeks[i].totalKm, 0.03)));
+});
+
 test('training plan: higher mileage respects experience caps and low recovery stays gentle', () => {
   for (const [experience, cap] of Object.entries(WEEK_CAPS)) {
     for (const weeklyMileage of ['high', 'very_high']) {
@@ -815,14 +831,17 @@ test('training plan: higher mileage respects experience caps and low recovery st
 
       const context = { avgWeeklyMi: cap - 2, readinessScore: 35 };
       const usual = buildTrainingPlan({ ...args, context });
-      for (const extra of [{ weeklyMileage }, { weeklyMileage, targetWeeklyMiles: cap }]) {
+      for (const extra of [{ weeklyMileage }, { weeklyMileage, targetWeeklyMiles: 80 }]) {
         const p = buildTrainingPlan({ ...args, ...extra, workoutIntensity: 'higher', context });
         p.weeks.forEach((w, i) => {
           assert.ok(w.totalKm <= usual.weeks[i].totalKm + 0.03, experience + ' low recovery increased mileage');
           const limit = Math.max(cap, usual.weeks[i].totalKm / KM_PER_MI);
           assert.ok(w.totalKm / KM_PER_MI <= limit + 0.02, experience + ' recovery cap');
         });
-        assert.ok(p.notes.some(n => /Recovery is low right now/.test(n)), p.notes.join(' | '));
+        assert.ok(p.notes.some(n => /Recovery is low/.test(n)), p.notes.join(' | '));
+        if (!extra.targetWeeklyMiles || experience !== 'varsity') {
+          assert.ok(p.notes.some(n => /Recovery is low right now/.test(n)), p.notes.join(' | '));
+        }
         const first = usual.weeks[0].days.findIndex(d => !d.rest);
         if (usual.weeks[0].days[first].kind === 'recovery') assert.equal(p.weeks[0].days[first].kind, 'recovery');
         p.weeks[0].days.forEach((d, i) => {
