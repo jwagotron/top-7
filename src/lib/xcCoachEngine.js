@@ -1303,6 +1303,26 @@ export function buildTrainingPlan(options = {}) {
       }
     }
 
+    // Rounding to hundredths must not push the weekly increase past 10%.
+    if (prev > 0 && ph !== 'championship_taper') {
+      const maxKm = prev * 1.10;
+      let current = fineDist(days.reduce((a, d) => a + (d.distanceKm || 0), 0));
+      if (current > maxKm) {
+        const trims = [...movable].sort((a, b) => {
+          if (a.kind === 'long_run' && b.kind !== 'long_run') return -1;
+          if (b.kind === 'long_run' && a.kind !== 'long_run') return 1;
+          return b.distanceKm - a.distanceKm;
+        });
+        for (const d of trims) {
+          const excess = current - maxKm;
+          if (excess <= 0) break;
+          const cut = Math.min(d.distanceKm, Math.ceil((excess - 1e-9) * 100) / 100);
+          d.distanceKm = Math.max(0, fineDist(d.distanceKm - cut));
+          current = fineDist(days.reduce((a, x) => a + (x.distanceKm || 0), 0));
+        }
+      }
+    }
+
     week.totalKm = fineDist(days.reduce((a, d) => a + (d.distanceKm || 0), 0));
     week.targetMi = week.totalKm / KM_PER_MI;
     week.changePct = prev ? Math.round((week.totalKm / prev - 1) * 100) : null;
