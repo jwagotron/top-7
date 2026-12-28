@@ -771,11 +771,24 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
           {mode === 'single' ? (
             <>
               <LevelFilter label="Workout Mileage / Volume" value={singleVolume} onChange={setSingleVolume}
+                options={MILEAGE_OPTIONS} disabled={singleTarget.trim() !== ''}
                 hints={{
-                  lower: 'About 20% less running than usual, while keeping a sensible warm-up and cool-down.',
+                  very_low: 'About 35% less distance than usual. Good for a lighter day or a runner who needs less.',
+                  low: 'About 18% less distance than usual, while keeping a sensible warm-up and cool-down.',
                   standard: 'The usual distance for this athlete and workout.',
-                  higher: 'About 20% more running than usual, adding distance mainly to the main part of the workout.',
+                  high: 'About 25% more distance than usual, adding distance mainly to the main part of the workout.',
+                  very_high: 'About 55% more distance than usual, for higher-mileage runners.',
                 }} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Label htmlFor="single-target-distance" className="text-xs font-semibold">Target distance (optional)</Label>
+                <Input id="single-target-distance" type="number" inputMode="decimal" min="1" step="0.5"
+                  className="h-8 w-36 text-xs" placeholder={'e.g. ' + (units === 'km' ? '13 km' : '8 mi')}
+                  value={singleTarget} onChange={e => setSingleTarget(e.target.value)} />
+                <span className="text-[11px] text-muted-foreground">{units === 'km' ? 'km' : 'mi'}{singleTarget.trim() !== '' ? ' · overrides the preset' : ''}</span>
+                {singleTarget.trim() !== '' && (
+                  <button type="button" className="text-[11px] underline text-muted-foreground" onClick={() => setSingleTarget('')}>Clear</button>
+                )}
+              </div>
               <LevelFilter label="Workout Intensity" value={singleIntensity} onChange={setSingleIntensity}
                 hints={{
                   lower: 'Gentler effort and slower paces, with fewer hard repeats.',
@@ -786,11 +799,24 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
           ) : (
             <>
               <LevelFilter label="Weekly Mileage" value={weeklyMileage} onChange={setWeeklyMileage}
+                options={MILEAGE_OPTIONS} disabled={planTarget.trim() !== ''}
                 hints={{
-                  lower: 'About 18% less running each week.',
+                  very_low: 'About 38% less running each week. Good for runners who need much less mileage.',
+                  low: 'About 20% less running each week.',
                   standard: 'The usual weekly mileage for this athlete.',
-                  higher: 'About 18% more running each week, limited to a safe high school range.',
+                  high: 'About 25% more running each week, within a safe high school range.',
+                  very_high: 'About 70% more running each week, for higher-mileage runners such as a varsity athlete near 60 miles per week.',
                 }} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Label htmlFor="plan-target-peak" className="text-xs font-semibold">Target peak weekly {units === 'km' ? 'kilometers' : 'miles'} (optional)</Label>
+                <Input id="plan-target-peak" type="number" inputMode="decimal" min="1" step="1"
+                  className="h-8 w-40 text-xs" placeholder={'Auto (or e.g. ' + (units === 'km' ? '95' : '60') + ')'}
+                  value={planTarget} onChange={e => setPlanTarget(e.target.value)} />
+                <span className="text-[11px] text-muted-foreground">{units === 'km' ? 'km' : 'mi'}/wk{planTarget.trim() !== '' ? ' · overrides the preset' : ''}</span>
+                {planTarget.trim() !== '' && (
+                  <button type="button" className="text-[11px] underline text-muted-foreground" onClick={() => setPlanTarget('')}>Clear</button>
+                )}
+              </div>
               <LevelFilter label="Workout Intensity" value={planIntensity} onChange={setPlanIntensity}
                 hints={{
                   lower: 'Mostly easy aerobic running and relaxed strides. Good for building a base.',
