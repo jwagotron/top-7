@@ -569,6 +569,51 @@ function adjustedPace(zones, key, intensity, units) {
 
 function fineDist(km) { return Math.round(km * 100) / 100; }
 
+/** Rounded single-workout distances for all five levels, kept strictly ordered where caps allow. */
+function singleVolumeLadder(originalKm, units, exp, protect = false) {
+  const min = minRunUnits(units);
+  const originalU = toUnits(originalKm, units);
+  const capU = toUnits(mi(SINGLE_DAY_CAP_MI[exp]), units);
+  const upper = Math.max(floorHalf(capU), originalU > capU + DIST_EPS ? halfUnit(originalU) : 0);
+  const values = MILEAGE_LEVELS.map(level => {
+    let d = originalU * SINGLE_VOLUME_FACTORS[level];
+    if (protect && d > originalU) d = originalU;
+    if (d > capU && d > originalU) d = Math.max(originalU, capU);
+    let r = Math.max(min, halfUnit(d));
+    if (d > capU - DIST_EPS && r > capU + DIST_EPS) r = Math.max(min, upper);
+    if (level !== 'standard' && r > capU + DIST_EPS && d >= originalU) r = Math.max(min, upper);
+    return r;
+  });
+
+  if (!protect) {
+    // Anchor on Standard: move colliding lower levels down and higher levels up.
+    for (let i = 1; i >= 0; i--) {
+      if (values[i] >= values[i + 1]) values[i] = values[i + 1] - 0.5;
+    }
+    if (values[0] < min) {
+      // Very short sessions need a little more room above the minimum run.
+      values[0] = min;
+      for (let i = 1; i <= 2; i++) {
+        if (values[i] <= values[i - 1]) values[i] = values[i - 1] + 0.5;
+      }
+    }
+    for (let i = 3; i < values.length; i++) {
+      if (values[i] <= values[i - 1]) {
+        const next = values[i - 1] + 0.5;
+        if (next <= upper + DIST_EPS) values[i] = next;
+        else values[i] = Math.max(values[i], values[i - 1]);
+      }
+    }
+  } else {
+    for (let i = 1; i >= 0; i--) {
+      if (values[i] >= values[i + 1] && values[i + 1] - 0.5 >= min) values[i] = values[i + 1] - 0.5;
+    }
+    const standard = values[2];
+    for (let i = 3; i < values.length; i++) values[i] = standard;
+  }
+  return Object.fromEntries(MILEAGE_LEVELS.map((level, i) => [level, fromUnits(values[i], units)]));
+}
+
 /** Rewrite an adjusted workout so its instructions match its distance and effort. */
 function prescribeAdjustedWorkout(base, { distanceKm, intensity = 'standard', zones, units, experience, skipTypes = new Set(), protectedRecovery = false }) {
   if (!base || base.rest || base.kind === 'race' || !(base.distanceKm > 0)) return { ...base };
@@ -833,10 +878,30 @@ export function suggestWorkout({
     customTargetMi = clamp(targetMi, CUSTOM_SINGLE_MIN_MI, CUSTOM_SINGLE_MAX_MI);
     customClamped = Math.abs(customTargetMi - targetMi) > 0.001;
   }
+  let singleOriginalKm = workout && workout.distanceKm;
+  if (workout && !workout.rest && workout.kind !== 'race' && workout.distanceKm > 0) {
+    const protect = downgraded || guard.lowRecovery;
+    const ladder = singleVolumeLadder(workout.distanceKm, units, exp, protect);
+    singleOriginalKm = ladder.standard;
+    if (Math.abs(ladder.standard - workout.distanceKm) > DIST_EPS) {
+      workout = prescribeAdjustedWorkout(workout, {
+        distanceKm: ladder.standard, intensity: 'standard', zones, units, experience: exp,
+        skipTypes, protectedRecovery: false,
+      });
+    } else {
+      workout = { ...workout, distanceKm: ladder.standard };
+    }
+    workout.__ladder = ladder;
+  }
+  let singleLadder = null;
+  if (workout && workout.__ladder) {
+    singleLadder = workout.__ladder;
+    delete workout.__ladder;
+  }
   if ((vol !== 'standard' || inten !== 'standard' || customTargetMi != null) && workout && !workout.rest) {
     const protect = downgraded || guard.lowRecovery;
-    const originalKm = workout.distanceKm;
-    let distanceKm = originalKm * SINGLE_VOLUME_FACTORS[vol];
+    const originalKm = singleOriginalKm;
+    let distanceKm = singleLadder ? singleLadder[vol] : originalKm * SINGLE_VOLUME_FACTORS[vol];
     let recoveryLimited = false;
     if (customTargetMi != null) {
       distanceKm = mi(customTargetMi);
@@ -845,16 +910,30 @@ export function suggestWorkout({
         distanceKm = originalKm;
         recoveryLimited = true;
       }
-    } else if (protect && distanceKm > originalKm) {
+    } else if (protect && SINGLE_VOLUME_FACTORS[vol] > 1) {
       // Keep recovery-protected days from growing.
       distanceKm = originalKm;
       recoveryLimited = true;
     }
     const dayCapKm = mi(SINGLE_DAY_CAP_MI[exp]);
     let dayCapped = false;
-    if (distanceKm > dayCapKm && distanceKm > originalKm) {
+    if (customTargetMi != null && distanceKm > dayCapKm && distanceKm > originalKm) {
       distanceKm = Math.max(originalKm, dayCapKm);
       dayCapped = true;
+    } else if (customTargetMi == null && !protect && originalKm * SINGLE_VOLUME_FACTORS[vol] > dayCapKm && SINGLE_VOLUME_FACTORS[vol] > 1) {
+      dayCapped = true;
+    }
+    if (workout.kind !== 'race') {
+      distanceKm = roundTrainingDistance(distanceKm, units);
+      if (customTargetMi != null) {
+        const dU = toUnits(distanceKm, units);
+        const capU = toUnits(dayCapKm, units);
+        if (dU > capU + DIST_EPS && distanceKm > originalKm + DIST_EPS) {
+          distanceKm = Math.max(originalKm, fromUnits(floorHalf(capU), units));
+          dayCapped = true;
+        }
+        if (protect && distanceKm > originalKm + DIST_EPS) distanceKm = originalKm;
+      }
     }
     workout = prescribeAdjustedWorkout(workout, {
       distanceKm, intensity: inten, zones, units, experience: exp,
@@ -864,14 +943,14 @@ export function suggestWorkout({
       const label = 'Target distance: ' + distLabel(mi(customTargetMi), units);
       adjustmentBadges.push(label);
       adjustmentNotes.push(label + ' (custom). Distance changed from ' + distLabel(originalKm, units) + ' to ' + distLabel(workout.distanceKm, units) + ', keeping a sensible warm-up and cool-down. The mileage preset is overridden while a custom target is set.');
-      if (customClamped) adjustmentNotes.push('The custom target was kept within ' + distLabel(mi(CUSTOM_SINGLE_MIN_MI), units) + ' to ' + distLabel(mi(CUSTOM_SINGLE_MAX_MI), units) + ' for a single high school workout.');
+      if (customClamped) adjustmentNotes.push('The custom target was kept within ' + distLabel(fromUnits(minRunUnits(units), units), units) + ' to ' + distLabel(mi(CUSTOM_SINGLE_MAX_MI), units) + ' for a single high school workout.');
     } else if (vol !== 'standard') {
       const f = SINGLE_VOLUME_FACTORS[vol];
       adjustmentBadges.push(MILEAGE_NAMES[vol] + ' volume (' + pctText(f) + ')');
       adjustmentNotes.push('Volume: ' + MILEAGE_NAMES[vol] + '. Distance changed from ' + distLabel(originalKm, units) + ' to ' + distLabel(workout.distanceKm, units) + ' (about ' + Math.round(Math.abs(f - 1) * 100) + '% ' + (f < 1 ? 'less' : 'more') + '), keeping a sensible warm-up and cool-down.');
     }
     if (recoveryLimited) adjustmentNotes.push('Recovery comes first today, so the distance was not increased.');
-    if (dayCapped) adjustmentNotes.push('Distance was limited to ' + distLabel(dayCapKm, units) + ' for a single day at this experience level.');
+    if (dayCapped) adjustmentNotes.push('Distance was limited to ' + distLabel(fromUnits(floorHalf(toUnits(dayCapKm, units)), units), units) + ' for a single day at this experience level.');
     if (inten !== 'standard') {
       adjustmentBadges.push(LEVEL_NAMES[inten] + ' intensity');
       if (protect && inten === 'higher') {
