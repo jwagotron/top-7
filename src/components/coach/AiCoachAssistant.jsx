@@ -111,6 +111,22 @@ function FilterPill({ active, onClick, children, label }) {
   );
 }
 
+function LevelFilter({ label, value, onChange, hints }) {
+  return (
+    <div role="group" aria-label={label}>
+      <p className="text-xs font-semibold mb-1.5">{label}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {[['lower', 'Lower'], ['standard', 'Standard'], ['higher', 'Higher']].map(([key, name]) => (
+          <FilterPill key={key} active={value === key} onClick={() => onChange(key)} label={label + ': ' + name}>
+            {name}{key === 'standard' ? ' (default)' : ''}
+          </FilterPill>
+        ))}
+      </div>
+      <p className="text-[11px] text-muted-foreground mt-1">{hints[value]}</p>
+    </div>
+  );
+}
+
 function WorkoutEditor({ draft, setDraft, units, showDate }) {
   const displayDist = draft.distanceKm ? Math.round((units === 'km' ? draft.distanceKm : draft.distanceKm / KM_PER_MI) * 100) / 100 : '';
   const set = (patch) => setDraft(d => ({ ...d, ...patch }));
@@ -198,6 +214,7 @@ function WorkoutCard({ w, units, assigned, mode = 'plan', onSave, onReset, edite
             <span className={cn('w-2.5 h-2.5 rounded-full shrink-0', KIND_DOT[w.kind] || 'bg-primary')} />
             {w.weekday && <span className="text-xs text-muted-foreground">{w.weekday}</span>}
             <span className="font-semibold text-sm">{w.rest ? 'Rest day' : w.title}</span>
+            {!w.rest && (w.adjustmentBadges || []).map(label => <Badge key={label} variant="outline" className="text-[10px]">{label}</Badge>)}
             {edited && <Badge variant="outline" className="text-[10px] border-primary/40 text-primary">Edited</Badge>}
             {assigned && <Badge variant="secondary" className="text-[10px] gap-1"><CheckCircle2 className="w-3 h-3" /> Assigned</Badge>}
           </div>
@@ -293,6 +310,10 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
   const [startDate, setStartDate] = useState(todayStr);
   const [excludedDays, setExcludedDays] = useState([]);
   const [excludedTypes, setExcludedTypes] = useState([]);
+  const [singleVolume, setSingleVolume] = useState('standard');
+  const [singleIntensity, setSingleIntensity] = useState('standard');
+  const [weeklyMileage, setWeeklyMileage] = useState('standard');
+  const [planIntensity, setPlanIntensity] = useState('standard');
   const [singleOriginal, setSingleOriginal] = useState(null);
   const [singleEdited, setSingleEdited] = useState(false);
 
@@ -404,7 +425,7 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
     if (mode === 'single') {
       const res = suggestWorkout({
         fitness, units, focus, date: workoutDate, experience, phase, context, recentPlanned: athletePlanned,
-        excludedTypes, excludedDays,
+        excludedTypes, excludedDays, volume: singleVolume, intensity: singleIntensity,
       });
       setSingle(res);
       setSingleOriginal(res ? JSON.parse(JSON.stringify(res.workout)) : null);
@@ -414,6 +435,7 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
       const res = buildTrainingPlan({
         fitness, units, weeks: Number(weeks), phase, experience, daysPerWeek: Number(daysPerWeek),
         raceDay, startDate, context, excludedDays, excludedTypes,
+        weeklyMileage, workoutIntensity: planIntensity,
       });
       setPlan(res);
       setSingle(null);
@@ -736,6 +758,43 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
               ))}
             </div>
           </div>
+          {mode === 'single' ? (
+            <>
+              <LevelFilter label="Workout Mileage / Volume" value={singleVolume} onChange={setSingleVolume}
+                hints={{
+                  lower: 'About 20% less running than usual, while keeping a sensible warm-up and cool-down.',
+                  standard: 'The usual distance for this athlete and workout.',
+                  higher: 'About 20% more running than usual, adding distance mainly to the main part of the workout.',
+                }} />
+              <LevelFilter label="Workout Intensity" value={singleIntensity} onChange={setSingleIntensity}
+                hints={{
+                  lower: 'Gentler effort and slower paces, with fewer hard repeats.',
+                  standard: 'The usual effort for this workout.',
+                  higher: 'Slightly sharper effort and denser quality work, still within safe high school limits.',
+                }} />
+            </>
+          ) : (
+            <>
+              <LevelFilter label="Weekly Mileage" value={weeklyMileage} onChange={setWeeklyMileage}
+                hints={{
+                  lower: 'About 18% less running each week.',
+                  standard: 'The usual weekly mileage for this athlete.',
+                  higher: 'About 18% more running each week, limited to a safe high school range.',
+                }} />
+              <LevelFilter label="Workout Intensity" value={planIntensity} onChange={setPlanIntensity}
+                hints={{
+                  lower: 'Mostly easy aerobic running and relaxed strides. Good for building a base.',
+                  standard: 'The usual mix of easy days and harder workouts.',
+                  higher: 'Sharper quality workouts, with easy or rest days between hard days. Good for race sharpening.',
+                }} />
+            </>
+          )}
+          {((mode === 'single' && single && (single.volume !== singleVolume || single.intensity !== singleIntensity)) ||
+            (mode === 'plan' && plan && ((plan.weeklyMileage || 'standard') !== weeklyMileage || (plan.workoutIntensity || 'standard') !== planIntensity))) && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-400">
+              Filters changed. Click {mode === 'single' ? 'Suggest Workout' : 'Build Training Plan'} to generate an updated {mode === 'single' ? 'workout' : 'plan'}.
+            </p>
+          )}
           {mode === 'plan' && excludedDays.length > 0 && Number(daysPerWeek) > 7 - excludedDays.length && (
             <p className="text-[11px] text-amber-700 dark:text-amber-400">
               You picked {daysPerWeek} days/week with {excludedDays.length} day{excludedDays.length === 1 ? '' : 's'} off, so the plan will run {Math.max(0, 7 - excludedDays.length)} day{7 - excludedDays.length === 1 ? '' : 's'}/week on the allowed days.
@@ -751,9 +810,9 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
         {single && (
           <div className="mt-4 space-y-3">
             <WorkoutCard w={{ ...single.workout, weekday: null }} units={units} mode="single" onSave={saveSingle} onReset={resetSingle} edited={singleEdited} assigned={!!assignedKeys.single} />
-            {single.filterBadges?.length > 0 && (
+            {single.filterBadges?.some(b => !(single.workout.adjustmentBadges || []).includes(b)) && (
               <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">Filters applied:
-                {single.filterBadges.map((b, i) => <Badge key={i} variant="outline" className="text-[10px]">{b}</Badge>)}
+                {single.filterBadges.filter(b => !(single.workout.adjustmentBadges || []).includes(b)).map((b, i) => <Badge key={i} variant="outline" className="text-[10px]">{b}</Badge>)}
               </div>
             )}
             <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">
@@ -781,11 +840,12 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
             <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">
               <p className="text-xs font-bold flex items-center gap-1 mb-1"><Info className="w-3.5 h-3.5 text-primary" /> How this plan works</p>
               <ul className="text-xs space-y-1 list-disc pl-4">{plan.notes.map((t, i) => <li key={i}>{t}</li>)}</ul>
-              {plan.filterBadges?.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1 mt-2 text-[11px] text-muted-foreground">Filters applied:
-                  {plan.filterBadges.map((b, i) => <Badge key={i} variant="outline" className="text-[10px]">{b}</Badge>)}
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-1 mt-2 text-[11px] text-muted-foreground">Filters applied:
+                {[
+                  ...(!plan.weeklyMileage ? ['Weekly Mileage: Standard', 'Workout Intensity: Standard'] : []),
+                  ...(plan.filterBadges || []),
+                ].map((b, i) => <Badge key={i} variant="outline" className="text-[10px]">{b}</Badge>)}
+              </div>
             </div>
             {plan.weeks.map((w, wi) => {
               const open = !!openWeeks[w.index];
@@ -827,11 +887,17 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
 
         {(single || plan) && (
           <div className="mt-4 border-t border-border pt-3">
-            <Button variant="ghost" size="sm" className="gap-1 text-xs" onClick={explainWithAi} disabled={aiLoading}>
-              {aiLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} Explain Like I'm New to XC
+            <Button variant="ghost" size="sm" className="gap-1 text-xs" onClick={explainWithAi} disabled={aiLoading}
+              title={plan ? 'See a plain-English breakdown of this training plan' : 'See a plain-English breakdown of this workout'}>
+              {aiLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} {plan ? 'Plan Breakdown' : 'Workout Breakdown'}
             </Button>
             <p className="text-[10px] text-muted-foreground mt-1">Optional. Sends only anonymous training numbers (no names, emails, or personal details).</p>
-            {aiText && <p className="text-xs mt-2 rounded-lg bg-muted/40 p-3 whitespace-pre-line">{stripMarkup(aiText)}</p>}
+            {aiText && (
+              <div className="mt-2 rounded-lg bg-muted/40 p-3" aria-live="polite">
+                <p className="text-xs font-bold mb-1">{plan ? 'Plan Breakdown' : 'Workout Breakdown'}</p>
+                <p className="text-xs whitespace-pre-line">{stripMarkup(aiText)}</p>
+              </div>
+            )}
           </div>
         )}
       </section>
