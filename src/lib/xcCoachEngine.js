@@ -1155,9 +1155,16 @@ function buildBaseTrainingPlan({
 
 /** Apply independent weekly-mileage and intensity choices to a training plan. */
 export function buildTrainingPlan(options = {}) {
-  const weeklyMileage = normalizeLevel(options.weeklyMileage);
+  const weeklyMileage = normalizeMileageLevel(options.weeklyMileage);
   const workoutIntensity = normalizeLevel(options.workoutIntensity);
-  if (weeklyMileage === 'standard' && workoutIntensity === 'standard') {
+  const rawTarget = parsePositive(options.targetWeeklyMiles);
+  let customPeakMi = null;
+  let customClamped = false;
+  if (rawTarget != null) {
+    customPeakMi = clamp(rawTarget, CUSTOM_WEEKLY_MIN_MI, CUSTOM_WEEKLY_MAX_MI);
+    customClamped = Math.abs(customPeakMi - rawTarget) > 0.001;
+  }
+  if (weeklyMileage === 'standard' && workoutIntensity === 'standard' && customPeakMi == null) {
     return buildBaseTrainingPlan({ ...options, workoutIntensity: 'standard' });
   }
   const reference = buildBaseTrainingPlan({ ...options, workoutIntensity: 'standard' });
@@ -1167,19 +1174,68 @@ export function buildTrainingPlan(options = {}) {
     : buildBaseTrainingPlan({ ...options, workoutIntensity });
   const { zones, units, experience: exp, phase: ph } = plan;
   const skipTypes = new Set(plan.excludedTypes);
-  const factor = weeklyMileage === 'lower' ? 0.82 : weeklyMileage === 'higher' ? 1.18 : 1;
-  const capKm = mi(HS_WEEKLY_CAP_MI[exp]);
+
+  const refTotals = reference.weeks.map(w => w.totalKm);
+  const refPeak = Math.max(0, ...refTotals);
+  const capMi = HS_WEEKLY_CAP_MI[exp];
+  const capKm = mi(capMi);
+  let factor = PLAN_MILEAGE_FACTORS[weeklyMileage];
+  if (customPeakMi != null && refPeak > 0) factor = mi(customPeakMi) / refPeak;
+
+  // Desired total for each week, following the standard plan's shape.
+  let desired = refTotals.map(t => t * factor);
   let capped = false;
+  desired = desired.map((d, i) => {
+    if (d > capKm && d > refTotals[i]) {
+      capped = true;
+      return Math.max(refTotals[i], capKm);
+    }
+    return d;
+  });
+  // Low readiness or short sleep: do not raise mileage above the standard plan.
+  let recoveryLimited = false;
+  if (plan.guardrail.lowRecovery) {
+    desired = desired.map((d, i) => {
+      if (d > refTotals[i] + 0.001) { recoveryLimited = true; return refTotals[i]; }
+      return d;
+    });
+  }
+
+  const increasing = desired.some((d, i) => d > refTotals[i] + 0.001);
+  if (increasing) {
+    // Build up smoothly: start no more than ~10% above the standard first week,
+    // then allow up to ~10% growth per week until the target is reached.
+    const first = Math.min(desired[0], Math.max(refTotals[0], refTotals[0] * 1.10));
+    desired[0] = first;
+    for (let i = 1; i < desired.length; i++) {
+      if (ph === 'championship_taper') continue;
+      desired[i] = Math.min(desired[i], desired[i - 1] * 1.10);
+    }
+    // If the ramp could not reach the target peak, let earlier weeks rise a bit
+    // (still <= 10% per week) only when the target itself needs it.
+    for (let pass = 0; pass < 3 && ph !== 'championship_taper'; pass++) {
+      for (let i = desired.length - 1; i > 0; i--) {
+        const goal = Math.min(refTotals[i] * factor, capKm);
+        if (desired[i] < goal - 0.001 && desired[i - 1] < desired[i] * 1.0) {
+          // nothing
+        }
+        if (desired[i] < goal - 0.001) {
+          const needPrev = desired[i] > 0 ? goal / 1.10 : 0;
+          if (desired[i - 1] < needPrev) desired[i - 1] = Math.min(needPrev, Math.max(desired[i - 1], capKm));
+        }
+      }
+    }
+  }
+
+  const dayCapKm = mi(SINGLE_DAY_CAP_MI[exp]);
+  let dayCapped = false;
+  let peakShort = false;
 
   plan.weeks.forEach((week, wi) => {
     const ref = reference.weeks[wi];
-    let desired = ref.totalKm * factor;
-    if (weeklyMileage === 'higher' && desired > capKm) {
-      desired = Math.max(ref.totalKm, capKm);
-      capped = true;
-    }
+    let want = desired[wi];
     const prev = wi > 0 ? plan.weeks[wi - 1].totalKm : 0;
-    if (prev > 0) desired = Math.min(desired, Math.floor(prev * 1.10 * 100) / 100);
+    if (prev > 0 && ph !== 'championship_taper') want = Math.min(want, prev * 1.10);
 
     const days = week.days;
     const races = days.filter(d => !d.rest && d.kind === 'race');
@@ -1188,12 +1244,12 @@ export function buildTrainingPlan(options = {}) {
     const movableKm = movable.reduce((a, d) => a + d.distanceKm, 0);
 
     if (movableKm > 0) {
-      const available = Math.max(0, desired - fixed);
+      const available = Math.max(0, want - fixed);
       for (const d of movable) d.distanceKm = fineDist(d.distanceKm / movableKm * available);
 
       // Keep the long run at or below a quarter of the week's mileage.
       for (const d of movable.filter(x => x.kind === 'long_run')) {
-        const limit = Math.floor(desired * 0.25 * 100) / 100;
+        const limit = Math.floor(want * 0.25 * 100) / 100;
         if (d.distanceKm > limit) {
           const excess = d.distanceKm - limit;
           d.distanceKm = limit;
@@ -1201,26 +1257,50 @@ export function buildTrainingPlan(options = {}) {
           const preferred = others.filter(x => x.kind === 'easy' || x.kind === 'strides' || x.kind === 'recovery');
           const recipients = preferred.length ? preferred : others;
           if (recipients.length) {
-            recipients[0].distanceKm = fineDist(recipients[0].distanceKm + excess);
+            const share = excess / recipients.length;
+            for (const r of recipients) r.distanceKm = fineDist(r.distanceKm + share);
           }
         }
       }
-      // Correct small rounding differences without increasing the long run.
+
+      // Sensible single-day cap; move overflow onto other running days when possible.
+      for (let guardN = 0; guardN < 20; guardN++) {
+        const over = movable.filter(d => d.distanceKm > dayCapKm + 0.001);
+        if (!over.length) break;
+        let excess = 0;
+        for (const d of over) { excess += d.distanceKm - dayCapKm; d.distanceKm = dayCapKm; }
+        dayCapped = true;
+        const receivers = movable.filter(d => d.distanceKm < dayCapKm - 0.001 && d.kind !== 'long_run');
+        if (!receivers.length) break;
+        const share = excess / receivers.length;
+        for (const r of receivers) r.distanceKm = fineDist(Math.min(dayCapKm, r.distanceKm + share));
+      }
+
       let total = days.reduce((a, d) => a + (d.distanceKm || 0), 0);
-      const diff = fineDist(desired - total);
-      const correction = movable.find(d => d.kind === 'easy') || movable.find(d => d.kind !== 'long_run') || movable[0];
-      if (correction && correction.distanceKm + diff > 0) {
-        if (correction.kind !== 'long_run' || diff < 0) correction.distanceKm = fineDist(correction.distanceKm + diff);
+      const diff = fineDist(want - total);
+      if (Math.abs(diff) > 0.001) {
+        const correction = movable.find(d => d.kind === 'easy' && d.distanceKm + diff <= dayCapKm) ||
+          movable.find(d => d.kind !== 'long_run' && d.distanceKm + diff > 0) || movable[0];
+        if (correction && correction.distanceKm + diff > 0) {
+          if (correction.kind !== 'long_run' || diff < 0) correction.distanceKm = fineDist(correction.distanceKm + diff);
+        }
       }
       total = days.reduce((a, d) => a + (d.distanceKm || 0), 0);
-      if (prev > 0 && total > prev * 1.10) {
-        const trim = [...movable].sort((a, b) => b.distanceKm - a.distanceKm)[0];
-        trim.distanceKm = fineDist(Math.max(0, trim.distanceKm - Math.ceil((total - prev * 1.10) * 100) / 100));
+      if (prev > 0 && ph !== 'championship_taper' && total > prev * 1.10) {
+        let over = total - prev * 1.10;
+        const trims = [...movable].sort((a, b) => b.distanceKm - a.distanceKm);
+        for (const trim of trims) {
+          if (over <= 0.001) break;
+          const can = Math.max(0, trim.distanceKm - mi(1));
+          const cut = Math.min(can, over);
+          trim.distanceKm = fineDist(trim.distanceKm - cut);
+          over -= cut;
+        }
       }
     }
 
     week.totalKm = fineDist(days.reduce((a, d) => a + (d.distanceKm || 0), 0));
-    week.targetMi = ref.targetMi * (ref.totalKm > 0 ? week.totalKm / ref.totalKm : factor);
+    week.targetMi = week.totalKm / KM_PER_MI;
     week.changePct = prev ? Math.round((week.totalKm / prev - 1) * 100) : null;
 
     week.days = days.map(d => {
@@ -1249,23 +1329,43 @@ export function buildTrainingPlan(options = {}) {
     week.badges = badges;
   });
 
-  const mileageBadge = 'Weekly Mileage: ' + LEVEL_NAMES[weeklyMileage] +
-    (weeklyMileage === 'lower' ? ' (-18%)' : weeklyMileage === 'higher' ? (capped ? ' (up to +18%)' : ' (+18%)') : '');
+  const peakMi = Math.max(0, ...plan.weeks.map(w => w.totalKm)) / KM_PER_MI;
+  const unitLabel = units === 'km' ? 'km' : 'mi';
+  const showDist = (miles) => fmtMi(units === 'km' ? miles * KM_PER_MI : miles) + ' ' + unitLabel + '/wk';
+  if (customPeakMi != null && peakMi < customPeakMi * 0.95 && !capped && !recoveryLimited) peakShort = true;
+
+  let mileageBadge;
+  let mileageNote;
+  if (customPeakMi != null) {
+    mileageBadge = 'Target peak: ' + showDist(customPeakMi);
+    mileageNote = 'Target peak weekly mileage: ' + showDist(customPeakMi) + ' (custom). The plan builds toward this peak and the highest week is about ' + showDist(peakMi) + '. The mileage preset is overridden while a custom target is set.';
+    if (customClamped) mileageNote += ' The custom target was kept within ' + showDist(CUSTOM_WEEKLY_MIN_MI) + ' to ' + showDist(CUSTOM_WEEKLY_MAX_MI) + '.';
+  } else {
+    mileageBadge = 'Weekly Mileage: ' + MILEAGE_NAMES[weeklyMileage] +
+      (weeklyMileage === 'standard' ? '' : ' (' + pctText(PLAN_MILEAGE_FACTORS[weeklyMileage]) + ')');
+    mileageNote = weeklyMileage === 'standard'
+      ? 'Weekly Mileage: Standard. Uses the usual weekly mileage.'
+      : 'Weekly Mileage: ' + MILEAGE_NAMES[weeklyMileage] + '. About ' + Math.round(Math.abs(PLAN_MILEAGE_FACTORS[weeklyMileage] - 1) * 100) + '% ' +
+        (PLAN_MILEAGE_FACTORS[weeklyMileage] < 1 ? 'less' : 'more') + ' running than the standard plan. Peak week is about ' + showDist(peakMi) + '.';
+  }
   const intensityBadge = 'Workout Intensity: ' + LEVEL_NAMES[workoutIntensity];
   plan.weeklyMileage = weeklyMileage;
   plan.workoutIntensity = workoutIntensity;
+  plan.targetWeeklyMiles = customPeakMi;
+  plan.peakWeeklyMi = Math.round(peakMi * 10) / 10;
   plan.filterBadges = [mileageBadge, intensityBadge, ...plan.filterBadges];
   plan.notes.unshift(
-    weeklyMileage === 'standard'
-      ? 'Weekly Mileage: Standard. Uses the usual weekly mileage.'
-      : 'Weekly Mileage: ' + LEVEL_NAMES[weeklyMileage] + '. About 18% ' + (weeklyMileage === 'lower' ? 'less' : 'more') + ' running than the standard plan.',
+    mileageNote,
     workoutIntensity === 'lower'
       ? 'Workout Intensity: Lower. Hard training sessions are replaced with easy aerobic running and relaxed strides. Scheduled races stay on the calendar.'
       : workoutIntensity === 'higher'
         ? 'Workout Intensity: Higher. Quality days use sharper, controlled efforts with easy days between them.'
         : 'Workout Intensity: Standard. Uses the usual mix of easy and quality workouts.',
   );
-  if (capped) plan.notes.push('Higher weekly mileage was limited to keep this plan within a safe high school range for the athlete\'s experience level.');
+  if (capped) plan.notes.push('Weekly mileage was limited to ' + showDist(capMi) + ' to stay within a safe high school range for the athlete\'s experience level.');
+  if (recoveryLimited) plan.notes.push('Recovery is low right now, so weekly mileage was not raised above the standard plan. Increase it once readiness and sleep recover.');
+  if (peakShort) plan.notes.push('The peak week is about ' + showDist(peakMi) + ', a little under the target, because weekly mileage increases by no more than about 10% per week. Add weeks or start from a higher recent mileage to get closer.');
+  if (dayCapped) plan.notes.push('Single-day runs were limited to ' + fmtMi(units === 'km' ? SINGLE_DAY_CAP_MI[exp] * KM_PER_MI : SINGLE_DAY_CAP_MI[exp]) + ' ' + unitLabel + ' for this experience level.');
   return plan;
 }
 
