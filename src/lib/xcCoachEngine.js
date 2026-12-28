@@ -690,7 +690,7 @@ export function buildTrainingPlan({
 
     const slots = {};
     for (let d = 0; d < 7; d++) slots[d] = runningDays.has(d) ? 'easy' : 'rest';
-    if (raceThisWeek != null && !pattern.includes(raceThisWeek)) raceThisWeek = null; // race day is a day off
+    if (raceThisWeek != null && offDays.has(engineToJsDay(raceThisWeek))) raceThisWeek = null; // race day is a day off
     if (raceThisWeek != null) slots[raceThisWeek] = 'race';
 
     // Long run: Sunday, unless Sunday is race day or the day after a Saturday race.
