@@ -21,7 +21,7 @@ import {
   parseTimeToSeconds, formatSeconds, estimateFitness, racePredictions, fitnessLabel,
   computePaceZones, analyzeWearableContext, suggestWorkout, buildTrainingPlan,
   toPlannedWorkoutPayload, buildAnonymizedCoachData,
-  toDateStr, normalizeDistanceKey, stripMarkup,
+  toDateStr, normalizeDistanceKey, stripMarkup, distLabel,
 } from '@/lib/xcCoachEngine';
 
 const PRESETS = [
@@ -67,10 +67,9 @@ function StepHeader({ n, title, sub }) {
   );
 }
 
-function distText(km, units) {
+function distText(km, units, kind = null) {
   if (!km) return '—';
-  const v = units === 'km' ? km : km / KM_PER_MI;
-  return (Math.round(v * 100) / 100) + ' ' + (units === 'km' ? 'km' : 'mi');
+  return distLabel(km, units, kind);
 }
 
 const TYPE_OPTIONS = [
@@ -164,7 +163,7 @@ function WorkoutEditor({ draft, setDraft, units, showDate }) {
       )}
       <div>
         <Label className="text-[11px]">Distance ({units === 'km' ? 'km' : 'mi'})</Label>
-        <Input aria-label="Workout distance" className="h-8 text-xs" type="number" step="0.25" min="0" value={displayDist}
+        <Input aria-label="Workout distance" className="h-8 text-xs" type="number" step="0.5" min="0" value={displayDist}
           onChange={e => {
             const v = Number(e.target.value);
             set({ distanceKm: Number.isFinite(v) && v > 0 ? (units === 'km' ? v : v * KM_PER_MI) : 0 });
@@ -233,7 +232,7 @@ function WorkoutCard({ w, units, assigned, mode = 'plan', onSave, onReset, edite
           </div>
           {!w.rest && (
             <p className="text-xs text-muted-foreground mt-1">
-              {distText(w.distanceKm, units)}{w.targetPace ? ' · ' + w.targetPace : ''} · {String(w.intensity || '').replace('_', ' ')}
+              {distText(w.distanceKm, units, w.kind)}{w.targetPace ? ' · ' + w.targetPace : ''} · {String(w.intensity || '').replace('_', ' ')}
               {w.durationMinutes ? ' · ~' + w.durationMinutes + ' min' : ''}{w.date && mode === 'single' ? ' · ' + String(w.date).slice(0, 10) : ''}
             </p>
           )}

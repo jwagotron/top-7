@@ -353,10 +353,6 @@ function floorHalf(v) {
   const r = Math.floor(Number((v * 2).toFixed(8))) / 2;
   return r === 0 ? 0 : r;
 }
-function ceilHalf(v) {
-  const r = Math.ceil(Number((v * 2).toFixed(8))) / 2;
-  return r === 0 ? 0 : r;
-}
 function minRunUnits(units) { return units === 'km' ? 1.5 : 1; }
 
 /** Clean distance label: whole or half units; races keep their authentic distance. */
@@ -887,6 +883,7 @@ export function suggestWorkout({
     customClamped = Math.abs(customTargetMi - targetMi) > 0.001;
   }
   let singleOriginalKm = workout && workout.distanceKm;
+  let singleLadder = null;
   if (workout && !workout.rest && workout.kind !== 'race' && workout.distanceKm > 0) {
     const protect = downgraded || guard.lowRecovery;
     const ladder = singleVolumeLadder(workout.distanceKm, units, exp, protect);
@@ -899,12 +896,7 @@ export function suggestWorkout({
     } else {
       workout = { ...workout, distanceKm: ladder.standard };
     }
-    workout.__ladder = ladder;
-  }
-  let singleLadder = null;
-  if (workout && workout.__ladder) {
-    singleLadder = workout.__ladder;
-    delete workout.__ladder;
+    singleLadder = ladder;
   }
   if ((vol !== 'standard' || inten !== 'standard' || customTargetMi != null) && workout && !workout.rest) {
     const protect = downgraded || guard.lowRecovery;
