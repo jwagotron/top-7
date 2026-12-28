@@ -1220,7 +1220,9 @@ export function buildTrainingPlan(options = {}) {
       for (const d of movable) d.distanceKm = fineDist(d.distanceKm / movableKm * available);
 
       // Keep the long run at or below a quarter of the week's mileage.
+      // If it is the only training day, there is nowhere else to put the mileage.
       for (const d of movable.filter(x => x.kind === 'long_run')) {
+        if (movable.length === 1 && races.length === 0) continue;
         const limit = Math.floor(want * 0.25 * 100) / 100;
         if (d.distanceKm > limit) {
           const excess = d.distanceKm - limit;
