@@ -818,7 +818,7 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
                 }} />
               <div className="flex flex-wrap items-center gap-2">
                 <Label htmlFor="plan-target-peak" className="text-xs font-semibold">Target peak weekly {units === 'km' ? 'kilometers' : 'miles'} (optional)</Label>
-                <Input id="plan-target-peak" type="number" inputMode="decimal" min="1" step="1"
+                <Input id="plan-target-peak" type="number" inputMode="decimal" min="1" step="0.5"
                   className="h-8 w-40 text-xs" placeholder={'Auto (or e.g. ' + (units === 'km' ? '95' : '60') + ')'}
                   value={planTarget} onChange={e => setPlanTarget(e.target.value)} />
                 <span className="text-[11px] text-muted-foreground">{units === 'km' ? 'km' : 'mi'}/wk{planTarget.trim() !== '' ? ' · overrides the preset' : ''}</span>
