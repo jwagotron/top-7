@@ -3,23 +3,22 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import TopBar from '@/components/layout/TopBar';
 import StatCard from '@/components/dashboard/StatCard';
-import WeeklyChart from '@/components/dashboard/WeeklyChart';
 import JoinTeamCTA from '@/components/dashboard/JoinTeamCTA';
 import WorkoutDetailDrawer from '@/components/dashboard/WorkoutDetailDrawer.jsx';
+import UpcomingWorkouts from '@/components/dashboard/UpcomingWorkouts';
+import ReadinessSnapshot from '@/components/dashboard/ReadinessSnapshot';
+import MileageTrend from '@/components/dashboard/MileageTrend';
 import {
   Activity, MapPin, Clock, CheckCircle2, ChevronRight,
   Footprints, Bike, Waves, Dumbbell, CircleDot,
-  Moon
+  Moon, Heart, Mountain, Flame
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useUnits } from '@/hooks/useUnits';
 import { useRole } from '@/lib/RoleContext';
 import { useAssignedPlan } from '@/hooks/useAssignedPlan';
 import { useCompletions } from '@/hooks/useCompletions';
-import {
-  startOfWeek, endOfWeek, format, isToday,
-  isTomorrow, isSameDay
-} from 'date-fns';
+import { startOfWeek, endOfWeek, format, isSameDay } from 'date-fns';
 import { parseDateOnly } from '@/lib/dateUtils';
 import { useAuth } from '@/lib/AuthContext';
 import { Badge } from '@/components/ui/badge';
@@ -27,6 +26,7 @@ import { cn } from '@/lib/utils';
 import { useAthleteStats } from '@/hooks/useAthleteStats';
 import usePullToRefresh from '@/hooks/usePullToRefresh';
 import PullToRefreshIndicator from '@/components/ui/PullToRefreshIndicator';
+import { weeklyMileageSummary, consistencySummary, paceFromSecPerKm } from '@/lib/dashboardHome';
 
 const sportIcons = {
   run: Footprints, bike: Bike, swim: Waves, strength: Dumbbell, other: CircleDot,
@@ -40,17 +40,16 @@ const intensityColors = {
   recovery: 'bg-muted text-muted-foreground border-border',
 };
 
-function dayLabel(dateObj) {
-  if (isToday(dateObj)) return 'Today';
-  if (isTomorrow(dateObj)) return 'Tomorrow';
-  return format(dateObj, 'EEE, MMM d');
+function activityDetailId(w) {
+  const idStr = String(w?.id || '');
+  if (idStr.startsWith('act-')) return idStr.slice(4);
+  return w?.activity_id || null;
 }
 
-
 export default function Dashboard() {
-  const { role, canPreview } = useRole();
+  const { role } = useRole();
   const { user, refetchUser, isLoadingAuth } = useAuth();
-  const { athleteEmail, plannedWorkouts, activePlan, isLoading } = useAssignedPlan();
+  const { athleteEmail, plannedWorkouts, isLoading } = useAssignedPlan();
   const { completions } = useCompletions(athleteEmail);
   const [selectedWorkout, setSelectedWorkout] = useState(null);
   const [showTodayWorkout, setShowTodayWorkout] = useState(false);
@@ -66,24 +65,24 @@ export default function Dashboard() {
       qc.invalidateQueries({ queryKey: ['direct-assigned-workouts'], exact: false }),
       qc.invalidateQueries({ queryKey: ['completions'], exact: false }),
       qc.invalidateQueries({ queryKey: ['workouts'], exact: false }),
+      qc.invalidateQueries({ queryKey: ['athlete-activities'], exact: false }),
+      qc.invalidateQueries({ queryKey: ['daily-metrics-home'], exact: false }),
     ]);
   }, [qc]);
   const ptr = usePullToRefresh(handleRefresh, { path: '/' });
 
-  const { toDisplay, label, convertPaceLabel, paceLabel } = useUnits();
+  const { units, toDisplay, label, convertPaceLabel, paceLabel } = useUnits();
 
-  // ── Single shared data source ─────────────────────────────────────────────
+  // ── Single shared data source (manual logs + completions + synced activities, deduped) ──
   const {
     weeklyWorkouts,
     weeklyDistKm,
-    weeklyDuration,
-    thisWeekItems: completedWorkoutItems,
     recentCompletedWorkouts: recentWorkouts,
+    completedWorkoutItems,
   } = useAthleteStats(athleteEmail);
 
-  const totalWorkouts   = weeklyWorkouts;
-  const totalDistance   = toDisplay(weeklyDistKm);
-  const totalDuration   = weeklyDuration;
+  const mileage = weeklyMileageSummary(completedWorkoutItems);
+  const consistency = consistencySummary(completedWorkoutItems);
 
   const { data: memberships = [], isLoading: isLoadingMemberships } = useQuery({
     queryKey: ['athlete-memberships-dash', athleteEmail],
@@ -99,15 +98,11 @@ export default function Dashboard() {
   const weekStart = startOfWeek(now, { weekStartsOn: 1 });
   const weekEnd   = endOfWeek(now,   { weekStartsOn: 1 });
 
-  const isCompleted = (w) =>
-    w.status === 'completed' ||
-    completions.some(c => c.planned_workout_id === w.id);
-
   const today = new Date(); today.setHours(0, 0, 0, 0);
 
   const todayWorkout = plannedWorkouts.find(w => isSameDay(parseDateOnly(w.scheduled_date), today));
   const todayCompletion = todayWorkout ? completions.find(c => c.planned_workout_id === todayWorkout.id) : null;
-  const todayDone = !!todayCompletion;
+  const todayDone = !!todayCompletion && todayCompletion.status !== 'skipped';
 
   if (isLoading) {
     return (
@@ -119,6 +114,11 @@ export default function Dashboard() {
       </div>
     );
   }
+
+  const deltaDisplay = toDisplay(Math.abs(mileage.deltaKm));
+  const deltaText = mileage.lastWeekToDateKm > 0 || mileage.thisWeekKm > 0
+    ? `${mileage.deltaKm > 0 ? '+' : mileage.deltaKm < 0 ? '−' : ''}${deltaDisplay.toFixed(1)} ${label} vs last week to date`
+    : 'No runs logged last week';
 
   return (
     <div>
@@ -134,9 +134,7 @@ export default function Dashboard() {
               ? 'bg-secondary/5 border-secondary/30'
               : 'bg-gradient-to-br from-primary/15 via-primary/8 to-transparent border-primary/40'
           )}>
-            {/* Header row */}
             <div className="px-5 py-4 flex items-center gap-3">
-              {/* Status indicator. Completion happens inside My Plan so athletes can review the workout and send useful feedback. */}
               <div
                 className={cn(
                   'w-8 h-8 rounded-full border-2 flex items-center justify-center shrink-0',
@@ -152,7 +150,6 @@ export default function Dashboard() {
                 }
               </div>
 
-              {/* Title / meta */}
               <button
                 type="button"
                 onClick={() => setShowTodayWorkout(v => !v)}
@@ -168,10 +165,10 @@ export default function Dashboard() {
                   {todayWorkout.run_type && (
                     <span className="text-xs text-muted-foreground capitalize">{todayWorkout.run_type.replace(/_/g, ' ')}</span>
                   )}
-                  {todayWorkout.target_distance_km && (
+                  {todayWorkout.target_distance_km > 0 && (
                     <span className="text-xs text-muted-foreground">{toDisplay(todayWorkout.target_distance_km).toFixed(1)} {label}</span>
                   )}
-                  {todayWorkout.target_duration_minutes && (
+                  {todayWorkout.target_duration_minutes > 0 && (
                     <span className="text-xs text-muted-foreground">{todayWorkout.target_duration_minutes} min</span>
                   )}
                   {todayWorkout.intensity && (
@@ -188,7 +185,6 @@ export default function Dashboard() {
               />
             </div>
 
-            {/* Expanded detail */}
             {showTodayWorkout && (
               <div className="px-5 pb-4 pt-1 space-y-3 border-t border-border/20">
                 {todayWorkout.warmup_description && (
@@ -208,6 +204,9 @@ export default function Dashboard() {
                     <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/60 mb-1">Cool-Down</p>
                     <p className="text-sm text-foreground/80">{todayWorkout.cooldown_description}</p>
                   </div>
+                )}
+                {todayWorkout.athlete_message && (
+                  <p className="text-xs text-muted-foreground">Coach: {todayWorkout.athlete_message}</p>
                 )}
                 {todayDone && todayCompletion?.notes && (
                   <p className="text-xs text-muted-foreground italic">"{todayCompletion.notes}"</p>
@@ -234,7 +233,6 @@ export default function Dashboard() {
             )}
           </div>
         ) : (
-          // Rest day card
           <div className="rounded-2xl border border-border/30 bg-muted/30 px-5 py-4 flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-muted flex items-center justify-center shrink-0">
               <Moon className="w-5 h-5 text-muted-foreground" />
@@ -254,37 +252,69 @@ export default function Dashboard() {
           <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground/50 mb-2">
             This Week · {format(weekStart, 'MMM d')} – {format(weekEnd, 'MMM d')}
           </p>
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-            <StatCard title="Workouts" value={totalWorkouts} icon={Activity} color="primary" />
-            <StatCard title="Distance" value={totalDistance.toFixed(1)} unit={label} icon={MapPin} color="secondary" />
-            <StatCard title="Time" value={totalDuration} unit="min" icon={Clock} color="accent" />
+          <div className="grid grid-cols-3 gap-3">
+            <div className="col-span-3 sm:col-span-1 rounded-2xl p-4 bg-card shadow-lg border border-border/40">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-9 h-9 rounded-xl bg-secondary/15 text-secondary flex items-center justify-center"><MapPin className="w-4 h-4" /></div>
+                <p className="text-[11px] font-medium text-muted-foreground/70 uppercase tracking-wide">Weekly mileage</p>
+              </div>
+              <p className="text-2xl lg:text-3xl font-bold tracking-tight leading-none">
+                {toDisplay(weeklyDistKm).toFixed(1)}<span className="text-xs font-normal text-muted-foreground/70 ml-1">{label}</span>
+              </p>
+              <p className={cn('text-[11px] mt-1.5 font-medium', mileage.deltaKm > 0 ? 'text-secondary' : 'text-muted-foreground')}>
+                {deltaText}
+              </p>
+              {mileage.lastWeekKm > 0 && (
+                <p className="text-[11px] text-muted-foreground/70">Last week total: {toDisplay(mileage.lastWeekKm).toFixed(1)} {label}</p>
+              )}
+            </div>
+            <StatCard title="Activities" value={weeklyWorkouts} icon={Activity} color="primary" />
+            <StatCard title="Active days (7d)" value={`${consistency.activeLast7}/7`} icon={Flame} color="accent" />
           </div>
+          {consistency.streakDays > 1 && (
+            <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1">
+              <Flame className="w-3.5 h-3.5 text-accent" /> {consistency.streakDays}-day activity streak
+            </p>
+          )}
         </div>
 
-        <WeeklyChart workouts={completedWorkoutItems} />
+        {/* Recovery & readiness */}
+        <ReadinessSnapshot athleteEmail={athleteEmail} />
+
+        {/* Upcoming workouts */}
+        <UpcomingWorkouts plannedWorkouts={plannedWorkouts} completions={completions} />
+
+        {/* 4-week mileage trend */}
+        <MileageTrend items={completedWorkoutItems} weeks={4} />
 
         {/* Recent Activity */}
         <div className="rounded-2xl bg-muted/40 border border-border/30 shadow-sm">
-          <div className="px-5 pt-5 pb-2">
-            <h3 className="text-base font-bold tracking-tight">Recent Activity</h3>
-            <p className="text-xs text-muted-foreground mt-0.5">Tap a workout to see full details & analytics</p>
+          <div className="px-5 pt-5 pb-2 flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold tracking-tight">Recent Runs</h3>
+              <p className="text-xs text-muted-foreground mt-0.5">Tap a workout to see full details & analytics</p>
+            </div>
+            <Link to="/activities" className="text-xs font-semibold text-primary flex items-center gap-0.5 shrink-0 hover:underline">
+              All activities <ChevronRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
           <div className="px-4 pb-4 space-y-2">
             {recentWorkouts.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-6">No workouts logged yet</p>
             ) : recentWorkouts.map(w => {
               const SportIcon = sportIcons[w.sport] || CircleDot;
-              const hasDetail = !!(w.distance_km || w.duration_minutes);
+              const detailId = activityDetailId(w);
+              const pace = w.avg_pace
+                ? `${convertPaceLabel(w.avg_pace)} ${paceLabel}`
+                : (w.avg_pace_sec_per_km ? `${paceFromSecPerKm(w.avg_pace_sec_per_km, units)} ${paceLabel}` : null);
+              const elev = w.elevation_gain_m ?? w.elevation_gain;
+              const elevText = elev != null && elev > 0
+                ? `${Math.round(units === 'mi' ? elev * 3.28084 : elev)} ${units === 'mi' ? 'ft' : 'm'}`
+                : null;
               return (
                 <button key={w.id} type="button" onClick={() => {
-                  const idStr = String(w.id || '');
-                  if (idStr.startsWith('act-')) {
-                    navigate(`/activities/${idStr.slice(4)}`);
-                  } else if (w.activity_id) {
-                    navigate(`/activities/${w.activity_id}`);
-                  } else {
-                    setSelectedWorkout(w);
-                  }
+                  if (detailId) navigate(`/activities/${detailId}`);
+                  else setSelectedWorkout(w);
                 }}
                   className="w-full flex items-start gap-3 p-3 rounded-xl bg-background/60 border border-border/30 hover:bg-background/90 active:scale-[0.99] transition-all duration-150 text-left">
                   <div className="w-9 h-9 rounded-lg bg-secondary/10 flex items-center justify-center shrink-0 mt-0.5">
@@ -298,12 +328,15 @@ export default function Dashboard() {
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
-                      {w.duration_minutes && <span className="text-[11px] text-muted-foreground/70 flex items-center gap-1"><Clock className="w-3 h-3" />{w.duration_minutes}m</span>}
-                      {w.distance_km && <span className="text-[11px] text-muted-foreground/70 flex items-center gap-1"><MapPin className="w-3 h-3" />{toDisplay(w.distance_km).toFixed(2)} {label}</span>}
-                      {w.avg_pace && <span className="text-[11px] text-muted-foreground/70">{convertPaceLabel(w.avg_pace)} {paceLabel}</span>}
+                      {w.distance_km > 0 && <span className="text-[11px] text-muted-foreground/70 flex items-center gap-1"><MapPin className="w-3 h-3" />{toDisplay(w.distance_km).toFixed(2)} {label}</span>}
+                      {w.duration_minutes > 0 && <span className="text-[11px] text-muted-foreground/70 flex items-center gap-1"><Clock className="w-3 h-3" />{Math.round(w.duration_minutes)}m</span>}
+                      {pace && <span className="text-[11px] text-muted-foreground/70">{pace}</span>}
+                      {(w.avg_hr || w.avg_heart_rate) && <span className="text-[11px] text-muted-foreground/70 flex items-center gap-1"><Heart className="w-3 h-3" />{Math.round(w.avg_hr || w.avg_heart_rate)} bpm</span>}
+                      {elevText && <span className="text-[11px] text-muted-foreground/70 flex items-center gap-1"><Mountain className="w-3 h-3" />{elevText}</span>}
+                      {w._fromCompletion && <span className="text-[11px] text-muted-foreground/60 italic">planned target</span>}
                     </div>
                   </div>
-                  {hasDetail && <ChevronRight className="w-4 h-4 text-muted-foreground/40 shrink-0 mt-2" />}
+                  <ChevronRight className="w-4 h-4 text-muted-foreground/40 shrink-0 mt-2" />
                 </button>
               );
             })}

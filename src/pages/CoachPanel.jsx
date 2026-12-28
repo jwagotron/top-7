@@ -18,6 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AthleteGroupManager from '@/components/coach/AthleteGroupManager';
 import AthleteFeedbackList from '@/components/coach/AthleteFeedbackList';
 import SyncedWearablesPanel from '@/components/coach/SyncedWearablesPanel';
+import CoachHomeOverview from '@/components/coach/CoachHomeOverview';
 import { Plus, Users, Calendar, CheckCircle2, TrendingUp, MessageSquare, Watch } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUnits } from '@/hooks/useUnits';
@@ -299,6 +300,21 @@ export default function CoachPanel() {
                 </Button>
               )}
 
+              <CoachHomeOverview
+                teamId={effectiveTeamId}
+                athletes={normalizedAthletes}
+                plannedWorkouts={plannedWorkouts}
+                completions={teamCompletions}
+                onAssign={() => setShowForm(true)}
+                onViewDate={(d) => {
+                  setSelectedDate(d);
+                  setCurrentMonth(d);
+                  setActiveTab('workouts');
+                  document.getElementById('coach-calendar')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                onEditWorkout={(w) => setEditingWorkout(w)}
+              />
+
               <Tabs value={activeTab} onValueChange={setActiveTab}>
                 <TabsList>
                   <TabsTrigger value="workouts" className="text-xs px-3">Workouts</TabsTrigger>
@@ -328,10 +344,10 @@ export default function CoachPanel() {
                       </div>
                     ))
                   ) : [
-                    { icon: Calendar, color: 'text-primary', bg: 'bg-primary/10', value: stats.assigned, label: 'Assigned' },
-                    { icon: CheckCircle2, color: 'text-secondary', bg: 'bg-secondary/10', value: stats.completed, label: 'Completed' },
-                    { icon: Users, color: 'text-muted-foreground', bg: 'bg-muted', value: stats.remaining, label: 'Remaining' },
-                    { icon: TrendingUp, color: 'text-accent', bg: 'bg-accent/10', value: `${stats.rate}%`, label: 'Rate' },
+                    { icon: Calendar, color: 'text-primary', bg: 'bg-primary/10', value: stats.assigned, label: 'Assigned (month)' },
+                    { icon: CheckCircle2, color: 'text-secondary', bg: 'bg-secondary/10', value: stats.completed, label: 'Completed (month)' },
+                    { icon: Users, color: 'text-muted-foreground', bg: 'bg-muted', value: stats.remaining, label: 'Not completed (month)' },
+                    { icon: TrendingUp, color: 'text-accent', bg: 'bg-accent/10', value: `${stats.rate}%`, label: 'Month rate' },
                   ].map(({ icon: Icon, color, bg, value, label: lbl }) => (
                     <div key={lbl} className="bg-card border border-border rounded-xl p-3 flex items-center gap-2">
                       <div className={`w-8 h-8 rounded-lg ${bg} flex items-center justify-center shrink-0`}>
@@ -364,7 +380,7 @@ export default function CoachPanel() {
                 <CompletionOverview plannedWorkouts={filteredWorkouts} completions={teamCompletions} athleteFilter={athleteFilter} mStart={mStart} mEnd={mEnd} />
 
                 <div className="grid lg:grid-cols-3 gap-4">
-                  <div className="lg:col-span-2">
+                  <div id="coach-calendar" className="lg:col-span-2">
                     {isLoading ? (
                       <div className="flex justify-center py-20 bg-card border border-border rounded-2xl">
                         <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />

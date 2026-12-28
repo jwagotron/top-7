@@ -15,6 +15,7 @@ import { useCompletions } from '@/hooks/useCompletions';
 import { useAssignedPlan } from '@/hooks/useAssignedPlan';
 import { useUnits } from '@/hooks/useUnits';
 import { buildCompletedItems, ACTIVITY_STATS_LIMIT } from '@/lib/athleteActivityStats';
+import { dedupeCompletedItems, attachCompletionPlannedIds } from '@/lib/dashboardHome';
 
 // Re-export pure helpers for callers/tests that want them.
 export { buildCompletedItems, activityToCompletedItem, activitiesToCompletedItems, activityLocalDate } from '@/lib/athleteActivityStats';
@@ -54,7 +55,14 @@ export function useAthleteStats(athleteEmail) {
   });
 
   // ── Build unified "workout-like" items from ALL completed records ──────────
-  const completedWorkoutItems = buildCompletedItems(completions, plannedWorkouts, manualWorkouts, syncedActivities);
+  // Drop planned-target completion estimates that duplicate a synced watch activity.
+  const completedWorkoutItems = dedupeCompletedItems(
+    attachCompletionPlannedIds(
+      buildCompletedItems(completions, plannedWorkouts, manualWorkouts, syncedActivities),
+      completions,
+    ),
+    syncedActivities,
+  );
 
   // ── This week slice ────────────────────────────────────────────────────────
   const now = new Date();
