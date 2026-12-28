@@ -246,3 +246,115 @@ test('anonymized LLM data strips names, emails, school, DOB and raw payloads', (
   assert.ok(!prompt.includes('@'));
   assert.ok(prompt.includes('"vdot":48.2'));
 });
+
+// ---------------------------------------------------------------------------
+// Coach filters + plain-text explanations
+// ---------------------------------------------------------------------------
+import { normalizeExcludedDays, normalizeExcludedTypes, stripMarkup, filterBadges } from '../../lib/xcCoachEngine.js';
+
+const FIT = estimateFitness({ prDistance: '5k', prTimeSec: 1260 });
+const jsDay = (dateStr) => { const [y, m, d] = dateStr.split('-').map(Number); return new Date(y, m - 1, d).getDay(); };
+const HARD = new Set(['tempo', 'interval', 'hill_repeats', 'race', 'fartlek']);
+const noBackToBackHard = (week) => week.days.every((d, i) => i === 0 || !(HARD.has(d.kind) && HARD.has(week.days[i - 1].kind)));
+
+test('filters: excludedDays [0] means no Sunday runs, long run moves to Saturday', () => {
+  assert.deepEqual(normalizeExcludedDays([0]), [0]);
+  assert.deepEqual(normalizeExcludedDays(['Sun']), [0]);
+  for (const phase of ['summer_base', 'early_build', 'mid_season', 'championship_taper']) {
+    for (const daysPerWeek of [4, 5, 6]) {
+      const plan = buildTrainingPlan({ fitness: FIT, weeks: 4, daysPerWeek, phase, startDate: '2026-12-28', excludedDays: [0] });
+      assert.equal(plan.weeks.length, 4);
+      for (const w of plan.weeks) {
+        for (const d of w.days) if (!d.rest) assert.notEqual(jsDay(d.date), 0, phase + ' ' + daysPerWeek + ' run on Sunday');
+        assert.ok(noBackToBackHard(w), 'back-to-back hard days: ' + w.days.map(d => d.kind).join(' '));
+        const sun = w.days.find(d => jsDay(d.date) === 0);
+        assert.ok(sun.rest);
+      }
+      if (phase === 'early_build') {
+        for (const w of plan.weeks) {
+          const long = w.days.find(d => d.kind === 'long_run');
+          assert.ok(long, 'long run missing');
+          assert.equal(jsDay(long.date), 6, 'long run should move to Saturday');
+        }
+      }
+      assert.ok(plan.filterBadges.includes('No Sundays'));
+    }
+  }
+});
+
+test('filters: multiple days off clamp days per week to the allowed days', () => {
+  const plan = buildTrainingPlan({ fitness: FIT, weeks: 4, daysPerWeek: 6, startDate: '2026-12-28', excludedDays: [0, 3] });
+  assert.equal(plan.daysPerWeek, 5);
+  assert.equal(plan.requestedDaysPerWeek, 6);
+  assert.ok(plan.notes.some(n => /runs 5 days per week/.test(n)), plan.notes.join(' | '));
+  for (const w of plan.weeks) {
+    const runs = w.days.filter(d => !d.rest);
+    assert.equal(runs.length, 5);
+    for (const d of runs) assert.ok(![0, 3].includes(jsDay(d.date)), 'run on a day off: ' + d.weekday);
+    assert.ok(noBackToBackHard(w));
+  }
+  assert.deepEqual(plan.filterBadges, ['No Sundays', 'No Wednesdays']);
+  const three = buildTrainingPlan({ fitness: FIT, weeks: 2, daysPerWeek: 6, startDate: '2026-12-28', excludedDays: [0, 6, 3] });
+  assert.equal(three.daysPerWeek, 4);
+  for (const w of three.weeks) assert.equal(w.days.filter(d => !d.rest).length, 4);
+});
+
+test('filters: excludedTypes tempo removes every tempo workout from a 4-week plan', () => {
+  assert.deepEqual(normalizeExcludedTypes(['tempo']), ['tempo']);
+  for (const phase of ['early_build', 'mid_season', 'championship_taper']) {
+    const plan = buildTrainingPlan({ fitness: FIT, weeks: 4, phase, startDate: '2026-12-28', excludedTypes: ['tempo'] });
+    for (const w of plan.weeks) {
+      assert.ok(!w.days.some(d => d.kind === 'tempo' || d.run_type === 'tempo'), 'tempo present in ' + phase);
+      assert.ok(noBackToBackHard(w));
+    }
+    assert.ok(plan.filterBadges.includes('No Tempo'));
+  }
+});
+
+test('filters: excluding tempo, intervals and long run still builds a safe aerobic plan', () => {
+  const plan = buildTrainingPlan({ fitness: FIT, weeks: 4, phase: 'early_build', startDate: '2026-12-28', excludedTypes: ['tempo', 'intervals', 'long'] });
+  assert.equal(plan.weeks.length, 4);
+  let prev = null;
+  for (const w of plan.weeks) {
+    assert.ok(!w.days.some(d => ['tempo', 'interval', 'long_run'].includes(d.kind)));
+    const runs = w.days.filter(d => !d.rest);
+    assert.equal(runs.length, 5);
+    const total = w.days.reduce((a, d) => a + (d.distanceKm || 0), 0);
+    assert.ok(total > 0);
+    if (prev) assert.ok(total <= prev * 1.10 + 0.05, 'ramp too steep');
+    prev = total;
+  }
+  assert.deepEqual(filterBadges([], ['tempo', 'intervals', 'long']), ['No Tempo', 'No VO2 Max Intervals', 'No Long Run']);
+});
+
+test('filters: single-workout Auto-Recommend respects excluded workout types', () => {
+  // 2026-12-31 is a Thursday -> normally tempo.
+  const normal = suggestWorkout({ fitness: FIT, focus: 'auto', date: '2026-12-31' });
+  assert.equal(normal.workout.kind, 'tempo');
+  const filtered = suggestWorkout({ fitness: FIT, focus: 'auto', date: '2026-12-31', excludedTypes: ['tempo'] });
+  assert.notEqual(filtered.workout.kind, 'tempo');
+  const both = suggestWorkout({ fitness: FIT, focus: 'auto', date: '2026-12-31', excludedTypes: ['tempo', 'intervals'] });
+  assert.ok(!['tempo', 'interval'].includes(both.workout.kind));
+  const sunday = suggestWorkout({ fitness: FIT, focus: 'auto', date: '2027-01-03', excludedTypes: ['long'] });
+  assert.notEqual(sunday.workout.kind, 'long_run');
+});
+
+test('filters: no filters leaves plans unchanged and edited duration/notes map to schema fields', () => {
+  const plan = buildTrainingPlan({ fitness: FIT, weeks: 4, startDate: '2026-12-28' });
+  assert.deepEqual(plan.filterBadges, []);
+  assert.equal(plan.daysPerWeek, 5);
+  const w = { ...plan.weeks[0].days[0], durationMinutes: 42, coachNotes: 'Keep it relaxed.' };
+  const p = toPlannedWorkoutPayload(w, { athleteEmail: 'test@example.com', units: 'mi' });
+  assert.equal(p.target_duration_minutes, 42);
+  assert.ok(/Keep it relaxed\./.test(p.coach_notes));
+});
+
+test('explanations: markup is stripped so no raw <b> or HTML tags are shown', () => {
+  assert.equal(stripMarkup('Run at <b>Tempo pace</b> today.'), 'Run at Tempo pace today.');
+  assert.equal(stripMarkup('Run at &lt;b&gt;Tempo pace&lt;/b&gt; today.'), 'Run at Tempo pace today.');
+  assert.equal(stripMarkup('Run at &amp;lt;b&amp;gt;Tempo pace&amp;lt;/b&amp;gt;.'), 'Run at Tempo pace.');
+  assert.equal(stripMarkup('**Easy** day'), 'Easy day');
+  const plan = buildTrainingPlan({ fitness: FIT, weeks: 1, startDate: '2026-12-28' });
+  const texts = [...plan.notes, ...plan.weeks.flatMap(w => w.days.flatMap(d => [d.title, d.mainSet, d.note, d.warmup, d.cooldown]))];
+  for (const t of texts) assert.ok(!/<\/?[a-z]+[^>]*>|&lt;/i.test(String(t || '')), 'markup in engine text: ' + t);
+});
