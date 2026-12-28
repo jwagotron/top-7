@@ -1252,8 +1252,26 @@ export function buildTrainingPlan(options = {}) {
       const diff = fineDist(want - total);
       if (Math.abs(diff) > 0.001) {
         const correction = movable.find(d => d.kind !== 'long_run' && d.distanceKm + diff > mi(0.5) && d.distanceKm + diff <= dayCapKm) ||
-          movable.find(d => d.kind !== 'long_run' && d.distanceKm + diff > 0);
-        if (correction) correction.distanceKm = fineDist(correction.distanceKm + diff);
+          movable.find(d => d.kind !== 'long_run' && d.distanceKm + diff > 0 && d.distanceKm + diff <= dayCapKm);
+        if (correction) {
+          correction.distanceKm = fineDist(correction.distanceKm + diff);
+        } else if (diff > 0) {
+          // Use any remaining capacity, but never exceed the single-day cap.
+          let remaining = diff;
+          for (const d of movable) {
+            if (remaining <= 0) break;
+            const limit = d.kind === 'long_run' ? Math.min(dayCapKm, Math.floor(want * 0.25 * 100) / 100) : dayCapKm;
+            const add = Math.max(0, Math.min(remaining, limit - d.distanceKm));
+            if (add > 0) {
+              d.distanceKm = Math.min(limit, fineDist(d.distanceKm + add));
+              remaining = fineDist(remaining - add);
+            }
+          }
+          if (remaining > 0.02) dayCapped = true;
+        } else {
+          const fallback = movable.find(d => d.kind !== 'long_run' && d.distanceKm + diff > 0);
+          if (fallback) fallback.distanceKm = fineDist(fallback.distanceKm + diff);
+        }
       }
       total = days.reduce((a, d) => a + (d.distanceKm || 0), 0);
       if (prev > 0 && ph !== 'championship_taper' && total > prev * 1.10) {
@@ -1266,6 +1284,20 @@ export function buildTrainingPlan(options = {}) {
           trim.distanceKm = fineDist(trim.distanceKm - cut);
           overBy -= cut;
         }
+      }
+    }
+
+    for (const d of movable) {
+      if (d.distanceKm > dayCapKm) {
+        d.distanceKm = Math.floor(dayCapKm * 100) / 100;
+        dayCapped = true;
+      }
+    }
+    // Reducing days to fit the cap must not make the long run too large a share.
+    for (const d of movable.filter(x => x.kind === 'long_run')) {
+      const otherKm = days.reduce((a, x) => a + (x === d ? 0 : (x.distanceKm || 0)), 0);
+      if (d.distanceKm > (otherKm + d.distanceKm) * 0.27 + 1e-6 && otherKm > 0) {
+        d.distanceKm = Math.floor((otherKm / 3) * 100) / 100;
       }
     }
 
