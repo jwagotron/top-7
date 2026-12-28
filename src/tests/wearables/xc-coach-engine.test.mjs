@@ -553,18 +553,38 @@ test('training plan: mileage and intensity compose with days off and skipped typ
 });
 
 test('training plan: higher mileage respects experience caps and low recovery stays gentle', () => {
-  for (const [experience, cap] of [['beginner', 25], ['intermediate', 40], ['varsity', 55]]) {
-    const p = buildTrainingPlan({ fitness: FIT, weeks: 4, experience, startDate: '2026-12-28', weeklyMileage: 'higher', workoutIntensity: 'higher', context: { avgWeeklyMi: cap - 2, readinessScore: 35 } });
-    const usual = buildTrainingPlan({ fitness: FIT, weeks: 4, experience, startDate: '2026-12-28', context: { avgWeeklyMi: cap - 2, readinessScore: 35 } });
-    p.weeks.forEach((w, i) => {
-      const limit = Math.max(cap, usual.weeks[i].totalKm / KM_PER_MI);
-      assert.ok(w.totalKm / KM_PER_MI <= limit + 0.02, experience + ' cap ' + w.totalKm / KM_PER_MI);
-    });
-    assert.ok(close(p.weeks[0].totalKm / KM_PER_MI, cap, 0.02), experience + ' first week capped');
-    assert.ok(p.notes.some(n => /limited/.test(n)));
-    const standard = buildTrainingPlan({ fitness: FIT, weeks: 1, experience, startDate: '2026-12-28', context: { avgWeeklyMi: cap - 2, readinessScore: 35 } });
-    const first = standard.weeks[0].days.findIndex(d => !d.rest);
-    if (standard.weeks[0].days[first].kind === 'recovery') assert.equal(p.weeks[0].days[first].kind, 'recovery');
+  for (const [experience, cap] of Object.entries(WEEK_CAPS)) {
+    for (const weeklyMileage of ['high', 'very_high']) {
+      const args = { fitness: FIT, weeks: 4, experience, daysPerWeek: 6, startDate: '2026-12-28' };
+      const healthyContext = { avgWeeklyMi: cap - 2 };
+      const healthy = buildTrainingPlan({ ...args, weeklyMileage, workoutIntensity: 'higher', context: healthyContext });
+      const healthyBase = buildTrainingPlan({ ...args, context: healthyContext });
+      assert.ok(close(healthy.weeks[0].totalKm / KM_PER_MI, cap, 0.02), experience + ' first week capped: ' + healthy.weeks[0].totalKm / KM_PER_MI);
+      healthy.weeks.forEach((w, i) => {
+        const limit = Math.max(cap, healthyBase.weeks[i].totalKm / KM_PER_MI);
+        assert.ok(w.totalKm / KM_PER_MI <= limit + 0.02, experience + ' cap ' + w.totalKm / KM_PER_MI);
+        for (const d of w.days) assert.ok(d.distanceKm / KM_PER_MI <= DAY_CAPS[experience] + 0.01, experience + ' daily cap');
+      });
+      assert.ok(healthy.notes.some(n => n.includes('Weekly mileage was limited to ' + cap + ' mi/wk')), healthy.notes.join(' | '));
+
+      const context = { avgWeeklyMi: cap - 2, readinessScore: 35 };
+      const usual = buildTrainingPlan({ ...args, context });
+      for (const extra of [{ weeklyMileage }, { weeklyMileage, targetWeeklyMiles: cap }]) {
+        const p = buildTrainingPlan({ ...args, ...extra, workoutIntensity: 'higher', context });
+        p.weeks.forEach((w, i) => {
+          assert.ok(w.totalKm <= usual.weeks[i].totalKm + 0.03, experience + ' low recovery increased mileage');
+          const limit = Math.max(cap, usual.weeks[i].totalKm / KM_PER_MI);
+          assert.ok(w.totalKm / KM_PER_MI <= limit + 0.02, experience + ' recovery cap');
+        });
+        assert.ok(p.notes.some(n => /Recovery is low right now/.test(n)), p.notes.join(' | '));
+        const first = usual.weeks[0].days.findIndex(d => !d.rest);
+        if (usual.weeks[0].days[first].kind === 'recovery') assert.equal(p.weeks[0].days[first].kind, 'recovery');
+        p.weeks[0].days.forEach((d, i) => {
+          if (!usual.weeks[0].days[i].rest && !isHardKind(usual.weeks[0].days[i].kind) && !isHardKind(d.kind) && !d.rest) {
+            assert.notEqual(d.intensity, 'hard', experience + ' low recovery hard effort');
+          }
+        });
+      }
+    }
   }
 });
-
