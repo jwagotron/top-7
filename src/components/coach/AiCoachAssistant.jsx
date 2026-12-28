@@ -111,18 +111,31 @@ function FilterPill({ active, onClick, children, label }) {
   );
 }
 
-function LevelFilter({ label, value, onChange, hints }) {
+// Compare a generated custom target (stored in miles) with the current input (in display units).
+function targetChanged(generatedMi, input, units) {
+  const typed = String(input ?? '').trim() === '' ? null : Number(input);
+  const typedMi = typed == null || !(typed > 0) ? null : (units === 'km' ? typed / KM_PER_MI : typed);
+  const gen = generatedMi == null ? null : generatedMi;
+  if (typedMi == null || gen == null) return typedMi !== gen;
+  // Engine clamps custom targets, so compare loosely against the clamped value.
+  return Math.abs(typedMi - gen) > 0.05 && !(typedMi > gen && gen >= 79.9) && !(typedMi < gen && gen <= 8.01);
+}
+
+const INTENSITY_OPTIONS = [['lower', 'Lower'], ['standard', 'Standard'], ['higher', 'Higher']];
+const MILEAGE_OPTIONS = [['very_low', 'Very Low'], ['low', 'Low'], ['standard', 'Standard'], ['high', 'High'], ['very_high', 'Very High']];
+
+function LevelFilter({ label, value, onChange, hints, options = INTENSITY_OPTIONS, disabled = false }) {
   return (
     <div role="group" aria-label={label}>
       <p className="text-xs font-semibold mb-1.5">{label}</p>
       <div className="flex flex-wrap gap-1.5">
-        {[['lower', 'Lower'], ['standard', 'Standard'], ['higher', 'Higher']].map(([key, name]) => (
-          <FilterPill key={key} active={value === key} onClick={() => onChange(key)} label={label + ': ' + name}>
+        {options.map(([key, name]) => (
+          <FilterPill key={key} active={!disabled && value === key} onClick={() => { if (!disabled) onChange(key); }} label={label + ': ' + name}>
             {name}{key === 'standard' ? ' (default)' : ''}
           </FilterPill>
         ))}
       </div>
-      <p className="text-[11px] text-muted-foreground mt-1">{hints[value]}</p>
+      <p className="text-[11px] text-muted-foreground mt-1">{disabled ? 'Using the custom target below instead of a preset.' : hints[value]}</p>
     </div>
   );
 }
@@ -314,6 +327,8 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
   const [singleIntensity, setSingleIntensity] = useState('standard');
   const [weeklyMileage, setWeeklyMileage] = useState('standard');
   const [planIntensity, setPlanIntensity] = useState('standard');
+  const [singleTarget, setSingleTarget] = useState('');
+  const [planTarget, setPlanTarget] = useState('');
   const [singleOriginal, setSingleOriginal] = useState(null);
   const [singleEdited, setSingleEdited] = useState(false);
 
@@ -426,6 +441,7 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
       const res = suggestWorkout({
         fitness, units, focus, date: workoutDate, experience, phase, context, recentPlanned: athletePlanned,
         excludedTypes, excludedDays, volume: singleVolume, intensity: singleIntensity,
+        targetDistance: singleTarget.trim() === '' ? null : Number(singleTarget),
       });
       setSingle(res);
       setSingleOriginal(res ? JSON.parse(JSON.stringify(res.workout)) : null);
@@ -436,6 +452,10 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
         fitness, units, weeks: Number(weeks), phase, experience, daysPerWeek: Number(daysPerWeek),
         raceDay, startDate, context, excludedDays, excludedTypes,
         weeklyMileage, workoutIntensity: planIntensity,
+        // The custom peak is typed in the coach's units; the engine works in miles.
+        targetWeeklyMiles: planTarget.trim() === '' || !(Number(planTarget) > 0)
+          ? null
+          : (units === 'km' ? Number(planTarget) / KM_PER_MI : Number(planTarget)),
       });
       setPlan(res);
       setSingle(null);
@@ -761,11 +781,24 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
           {mode === 'single' ? (
             <>
               <LevelFilter label="Workout Mileage / Volume" value={singleVolume} onChange={setSingleVolume}
+                options={MILEAGE_OPTIONS} disabled={singleTarget.trim() !== ''}
                 hints={{
-                  lower: 'About 20% less running than usual, while keeping a sensible warm-up and cool-down.',
+                  very_low: 'About 35% less distance than usual. Good for a lighter day or a runner who needs less.',
+                  low: 'About 18% less distance than usual, while keeping a sensible warm-up and cool-down.',
                   standard: 'The usual distance for this athlete and workout.',
-                  higher: 'About 20% more running than usual, adding distance mainly to the main part of the workout.',
+                  high: 'About 25% more distance than usual, adding distance mainly to the main part of the workout.',
+                  very_high: 'About 55% more distance than usual, for higher-mileage runners.',
                 }} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Label htmlFor="single-target-distance" className="text-xs font-semibold">Target distance (optional)</Label>
+                <Input id="single-target-distance" type="number" inputMode="decimal" min="1" step="0.5"
+                  className="h-8 w-36 text-xs" placeholder={'e.g. ' + (units === 'km' ? '13 km' : '8 mi')}
+                  value={singleTarget} onChange={e => setSingleTarget(e.target.value)} />
+                <span className="text-[11px] text-muted-foreground">{units === 'km' ? 'km' : 'mi'}{singleTarget.trim() !== '' ? ' · overrides the preset' : ''}</span>
+                {singleTarget.trim() !== '' && (
+                  <button type="button" className="text-[11px] underline text-muted-foreground" onClick={() => setSingleTarget('')}>Clear</button>
+                )}
+              </div>
               <LevelFilter label="Workout Intensity" value={singleIntensity} onChange={setSingleIntensity}
                 hints={{
                   lower: 'Gentler effort and slower paces, with fewer hard repeats.',
@@ -776,11 +809,24 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
           ) : (
             <>
               <LevelFilter label="Weekly Mileage" value={weeklyMileage} onChange={setWeeklyMileage}
+                options={MILEAGE_OPTIONS} disabled={planTarget.trim() !== ''}
                 hints={{
-                  lower: 'About 18% less running each week.',
+                  very_low: 'About 38% less running each week. Good for runners who need much less mileage.',
+                  low: 'About 20% less running each week.',
                   standard: 'The usual weekly mileage for this athlete.',
-                  higher: 'About 18% more running each week, limited to a safe high school range.',
+                  high: 'About 25% more running each week, within a safe high school range.',
+                  very_high: 'About 70% more running each week, for higher-mileage runners such as a varsity athlete near 60 miles per week.',
                 }} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Label htmlFor="plan-target-peak" className="text-xs font-semibold">Target peak weekly {units === 'km' ? 'kilometers' : 'miles'} (optional)</Label>
+                <Input id="plan-target-peak" type="number" inputMode="decimal" min="1" step="1"
+                  className="h-8 w-40 text-xs" placeholder={'Auto (or e.g. ' + (units === 'km' ? '95' : '60') + ')'}
+                  value={planTarget} onChange={e => setPlanTarget(e.target.value)} />
+                <span className="text-[11px] text-muted-foreground">{units === 'km' ? 'km' : 'mi'}/wk{planTarget.trim() !== '' ? ' · overrides the preset' : ''}</span>
+                {planTarget.trim() !== '' && (
+                  <button type="button" className="text-[11px] underline text-muted-foreground" onClick={() => setPlanTarget('')}>Clear</button>
+                )}
+              </div>
               <LevelFilter label="Workout Intensity" value={planIntensity} onChange={setPlanIntensity}
                 hints={{
                   lower: 'Mostly easy aerobic running and relaxed strides. Good for building a base.',
@@ -789,8 +835,8 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
                 }} />
             </>
           )}
-          {((mode === 'single' && single && (single.volume !== singleVolume || single.intensity !== singleIntensity)) ||
-            (mode === 'plan' && plan && ((plan.weeklyMileage || 'standard') !== weeklyMileage || (plan.workoutIntensity || 'standard') !== planIntensity))) && (
+          {((mode === 'single' && single && (single.volume !== singleVolume || single.intensity !== singleIntensity || targetChanged(single.targetDistance, singleTarget, units))) ||
+            (mode === 'plan' && plan && ((plan.weeklyMileage || 'standard') !== weeklyMileage || (plan.workoutIntensity || 'standard') !== planIntensity || targetChanged(plan.targetWeeklyMiles, planTarget, units)))) && (
             <p className="text-[11px] text-amber-700 dark:text-amber-400">
               Filters changed. Click {mode === 'single' ? 'Suggest Workout' : 'Build Training Plan'} to generate an updated {mode === 'single' ? 'workout' : 'plan'}.
             </p>
