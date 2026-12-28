@@ -461,6 +461,152 @@ const roundN = (v, d = 1) => {
   return Math.round(n * f) / f;
 };
 
+// ---------- Activity Details -> Activity matching ----------
+
+/** Strip a trailing "-detail" (case-insensitive) from a Garmin Activity Details summaryId. */
+export function stripGarminDetailSuffix(value) {
+  if (value === null || value === undefined) return null;
+  const s = String(value).trim();
+  if (!s) return null;
+  const stripped = s.replace(/-detail$/i, '').trim();
+  return stripped || null;
+}
+
+function firstNonEmptyId(...values) {
+  for (const v of values) {
+    if (v === null || v === undefined) continue;
+    const s = String(v).trim();
+    if (s) return s;
+  }
+  return null;
+}
+
+/**
+ * Resolve the canonical Garmin activity id for an Activity Details push item.
+ * Garmin sends summaryId like "<activityId>-detail" plus activityId (number or string).
+ * Prefers activityId (top-level, then summary.activityId); otherwise strips "-detail" from summaryId.
+ */
+export function resolveGarminActivityDetailIds(rawDetail) {
+  const raw = rawDetail && typeof rawDetail === 'object' ? rawDetail : {};
+  const summary = raw.summary && typeof raw.summary === 'object' ? raw.summary : {};
+  const activityId = firstNonEmptyId(raw.activityId, summary.activityId);
+  const summaryId = firstNonEmptyId(raw.summaryId, summary.summaryId);
+  let canonicalActivityId = null;
+  if (activityId) canonicalActivityId = stripGarminDetailSuffix(activityId);
+  if (!canonicalActivityId && summaryId) canonicalActivityId = stripGarminDetailSuffix(summaryId);
+  return { canonicalActivityId, activityId, summaryId };
+}
+
+function garminSportKey(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const t = String(value).toUpperCase();
+  if (['RUN', 'BIKE', 'SWIM', 'STRENGTH', 'OTHER'].includes(t)) return t.toLowerCase();
+  if (/RUN|TRACK|TREADMILL|TRAIL|JOG/.test(t)) return 'run';
+  if (/BIK|CYCL|RIDE/.test(t)) return 'bike';
+  if (/SWIM/.test(t)) return 'swim';
+  if (/STRENGTH|WEIGHT|CROSSFIT|CALISTHENIC|CORE|BODY_WEIGHT/.test(t)) return 'strength';
+  return 'other';
+}
+
+/** Start time (epoch ms), sport and distance of an Activity Details item, from its embedded summary. */
+export function garminActivityDetailMeta(rawDetail) {
+  const raw = rawDetail && typeof rawDetail === 'object' ? rawDetail : {};
+  const summary = raw.summary && typeof raw.summary === 'object' ? raw.summary : raw;
+  let startSec = num(summary.startTimeInSeconds ?? raw.startTimeInSeconds);
+  if (startSec === null && Array.isArray(raw.samples)) {
+    startSec = num(raw.samples[0]?.startTimeInSeconds);
+  }
+  const dist = num(summary.distanceInMeters ?? raw.distanceInMeters);
+  const sportRaw = summary.activityType ?? raw.activityType ?? null;
+  return {
+    startMs: startSec === null ? null : startSec * 1000,
+    distanceM: dist !== null && dist > 0 ? dist : null,
+    sport: garminSportKey(sportRaw),
+  };
+}
+
+function rowIds(row) {
+  return [row?.external_id, row?.garmin_activity_id]
+    .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+    .map((v) => String(v).trim());
+}
+
+function preferGarminRow(rows) {
+  if (!rows.length) return null;
+  const live = rows.filter((r) => r.import_status !== 'duplicate');
+  const pool = live.length ? live : rows;
+  return pool.find((r) => r.provider === 'garmin') || pool[0];
+}
+
+/**
+ * Pure matcher: pick the existing Activity an Activity Details push belongs to.
+ * candidates: Activity rows for the SAME user.
+ * Order:
+ *   1. external_id or garmin_activity_id == canonical activityId
+ *   2. external_id or garmin_activity_id == raw summaryId
+ *   3. fallback (CSV imports / earlier rows): started_at within +/-120 s AND
+ *      (compatible sport OR distance within 5% when both have a distance).
+ *      Rows already linked to a different Garmin activity id are skipped.
+ * Returns { activity, matchType, garminActivityIdPatch } (activity null when nothing matches).
+ */
+export function matchActivityForGarminDetail(candidates, ids, meta = {}, { startTolSec = 120, distTolPct = 0.05 } = {}) {
+  const rows = (Array.isArray(candidates) ? candidates : []).filter((r) => r && r.id);
+  const canonical = ids?.canonicalActivityId ? String(ids.canonicalActivityId) : null;
+  const summaryId = ids?.summaryId ? String(ids.summaryId) : null;
+  const none = { activity: null, matchType: null, garminActivityIdPatch: null };
+
+  if (canonical) {
+    const hit = preferGarminRow(rows.filter((r) => rowIds(r).includes(canonical)));
+    if (hit) return { activity: hit, matchType: 'canonical_id', garminActivityIdPatch: null };
+  }
+  if (summaryId && summaryId !== canonical) {
+    const hit = preferGarminRow(rows.filter((r) => rowIds(r).includes(summaryId)));
+    if (hit) return { activity: hit, matchType: 'summary_id', garminActivityIdPatch: null };
+  }
+
+  const startMs = meta?.startMs;
+  if (startMs === null || startMs === undefined || !Number.isFinite(startMs)) return none;
+  const scored = [];
+  for (const r of rows) {
+    if (r.import_status === 'duplicate') continue;
+    if (!r.started_at) continue;
+    const t = new Date(r.started_at).getTime();
+    if (!Number.isFinite(t)) continue;
+    const dt = Math.abs(t - startMs) / 1000;
+    if (dt > startTolSec) continue;
+    // Don't steal a row already tied to a different Garmin activity.
+    const linked = r.garmin_activity_id ? stripGarminDetailSuffix(r.garmin_activity_id) : null;
+    if (linked && canonical && linked !== canonical) continue;
+    const ext = r.external_id ? String(r.external_id).trim() : '';
+    if (/^\d+$/.test(ext) && canonical && ext !== canonical) continue;
+
+    const rowSport = garminSportKey(r.sport);
+    const sportKnown = rowSport && meta?.sport && rowSport !== 'other' && meta.sport !== 'other';
+    const sportOk = !sportKnown || rowSport === meta.sport;
+    const rowDist = num(r.distance_m);
+    const bothDist = rowDist !== null && rowDist > 0 && meta?.distanceM;
+    const distOk = bothDist ? Math.abs(rowDist - meta.distanceM) / Math.max(rowDist, meta.distanceM) <= distTolPct : false;
+    if (!(sportOk || distOk)) continue;
+    // Prefer garmin-provider rows, then closest start.
+    scored.push({ r, dt, garmin: r.provider === 'garmin' ? 0 : 1, sportExact: sportKnown && rowSport === meta.sport ? 0 : 1 });
+  }
+  if (!scored.length) return none;
+  scored.sort((a, b) => a.garmin - b.garmin || a.sportExact - b.sportExact || a.dt - b.dt);
+  const best = scored[0].r;
+  const patch = canonical && !best.garmin_activity_id ? canonical : null;
+  return { activity: best, matchType: 'start_time', garminActivityIdPatch: patch };
+}
+
+/**
+ * Plan an idempotent ActivityDetail upsert: update the oldest existing row for the
+ * activity and report any extra duplicate rows (left untouched; never deleted here).
+ */
+export function planActivityDetailUpsert(existingRows) {
+  const rows = (Array.isArray(existingRows) ? existingRows : []).filter((r) => r && r.id);
+  const sorted = [...rows].sort((a, b) => String(a.created_date || '').localeCompare(String(b.created_date || '')));
+  return { action: sorted.length ? 'update' : 'create', targetId: sorted[0]?.id || null, extraIds: sorted.slice(1).map((r) => r.id) };
+}
+
 /**
  * Normalize a Garmin Activity Details push payload into a zero-GPS ActivityDetail record
  * with non-GPS laps and downsampled time-series samples (max ~400 points).
@@ -468,7 +614,9 @@ const roundN = (v, d = 1) => {
 export function normalizeGarminActivityDetail(rawDetail, userEmail, { maxSamples = 400 } = {}) {
   const safe = stripStrictGpsKeys(rawDetail || {});
   const summary = safe.summary && typeof safe.summary === 'object' ? safe.summary : safe;
-  const externalId = safe.summaryId ?? safe.activityId ?? summary.summaryId ?? summary.activityId;
+  // Canonical Garmin activity id: prefer activityId, else summaryId with a trailing "-detail" stripped,
+  // so the detail links to the Activity stored by the activities push (external_id = activityId).
+  const externalId = resolveGarminActivityDetailIds(safe).canonicalActivityId;
   if (!externalId) throw new Error('Garmin activityDetail missing summaryId/activityId');
 
   const activityStartSec = num(summary.startTimeInSeconds ?? safe.startTimeInSeconds);

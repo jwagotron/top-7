@@ -11,6 +11,10 @@ import {
   parseGarminPushPayload,
   normalizeGarminActivitySummary,
   normalizeGarminActivityDetail,
+  resolveGarminActivityDetailIds,
+  garminActivityDetailMeta,
+  matchActivityForGarminDetail,
+  planActivityDetailUpsert,
   normalizeGarminDailySummary,
   normalizeGarminSleepSummary,
   normalizeGarminHrvSummary,
@@ -282,15 +286,41 @@ Deno.serve(async (req) => {
         detail.samples = detail.samples.map(({ hr: _h, ...rest }) => rest);
       }
 
-      // Link to matching Activity (or create from embedded summary if detail arrived first)
-      const candidates = await svc.Activity.filter(
-        { user_email: detail.user_email, provider: 'garmin', external_id: detail.external_id },
-        '-created_date',
-        1,
-      );
-      let parentActivity = candidates[0] || null;
+      // Link to the matching Activity (or create from embedded summary if detail arrived first).
+      // Activity Details summaryId is "<activityId>-detail"; activities pushes store external_id = activityId,
+      // and CSV imports store external_id = "garmin-csv:...". Match in order:
+      //   1. external_id / garmin_activity_id == canonical activityId
+      //   2. external_id / garmin_activity_id == raw summaryId
+      //   3. same user, started_at within +/-120 s and compatible sport (or distance within 5%)
+      const ids = resolveGarminActivityDetailIds(raw);
+      const meta = garminActivityDetailMeta(raw);
+      const candidatesById = new Map();
+      const collect = (rows) => {
+        for (const row of rows || []) if (row?.id) candidatesById.set(row.id, row);
+      };
+      const lookupIds = [...new Set([ids.canonicalActivityId, ids.summaryId].filter(Boolean).map(String))];
+      for (const lookupId of lookupIds) {
+        collect(await svc.Activity.filter({ user_email: detail.user_email, external_id: lookupId }, '-created_date', 10));
+        collect(await svc.Activity.filter({ user_email: detail.user_email, garmin_activity_id: lookupId }, '-created_date', 10));
+      }
+      let match = matchActivityForGarminDetail([...candidatesById.values()], ids, meta);
+      if (!match.activity && meta.startMs != null) {
+        const fromIso = new Date(meta.startMs - 120 * 1000).toISOString();
+        const toIso = new Date(meta.startMs + 120 * 1000).toISOString();
+        collect(await svc.Activity.filter(
+          { user_email: detail.user_email, started_at: { $gte: fromIso, $lte: toIso } },
+          '-started_at',
+          50,
+        ));
+        match = matchActivityForGarminDetail([...candidatesById.values()], ids, meta);
+      }
+      let parentActivity = match.activity || null;
       if (!parentActivity && raw?.summary?.startTimeInSeconds != null) {
         const summaryNorm = normalizeGarminActivitySummary(raw.summary, ctx.conn.user_email);
+        if (ids.canonicalActivityId) {
+          summaryNorm.external_id = ids.canonicalActivityId;
+          summaryNorm.garmin_activity_id = ids.canonicalActivityId;
+        }
         if (!cats.heart_rate) {
           summaryNorm.avg_hr = null;
           summaryNorm.max_hr = null;
@@ -306,23 +336,29 @@ Deno.serve(async (req) => {
 
       const existingDetails = await svc.ActivityDetail.filter(
         { user_email: detail.user_email, activity_id: parentActivity.id },
-        '-created_date',
-        1,
+        'created_date',
+        50,
       );
+      const plan = planActivityDetailUpsert(existingDetails);
       const record = {
         activity_id: parentActivity.id,
         user_email: detail.user_email,
-        external_id: detail.external_id,
+        external_id: ids.canonicalActivityId || detail.external_id,
         provider: 'garmin',
         laps: detail.laps,
         samples: detail.samples,
       };
-      if (existingDetails[0]) {
-        await svc.ActivityDetail.update(existingDetails[0].id, record);
+      if (plan.action === 'update') {
+        await svc.ActivityDetail.update(plan.targetId, record);
       } else {
         await svc.ActivityDetail.create(record);
       }
       const actPatch = { detail_level: 'full' };
+      if (match.garminActivityIdPatch && !parentActivity.garmin_activity_id) {
+        actPatch.garmin_activity_id = match.garminActivityIdPatch;
+      } else if (ids.canonicalActivityId && !parentActivity.garmin_activity_id && match.matchType !== 'start_time') {
+        actPatch.garmin_activity_id = ids.canonicalActivityId;
+      }
       if (detail.laps.length > 0 && !parentActivity.lap_count) actPatch.lap_count = detail.laps.length;
       await svc.Activity.update(parentActivity.id, actPatch);
       await svc.DeviceConnection.update(ctx.conn.id, { last_sync_at: nowIso });
