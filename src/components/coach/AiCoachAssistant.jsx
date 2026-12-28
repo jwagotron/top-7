@@ -111,6 +111,16 @@ function FilterPill({ active, onClick, children, label }) {
   );
 }
 
+// Compare a generated custom target (stored in miles) with the current input (in display units).
+function targetChanged(generatedMi, input, units) {
+  const typed = String(input ?? '').trim() === '' ? null : Number(input);
+  const typedMi = typed == null || !(typed > 0) ? null : (units === 'km' ? typed / KM_PER_MI : typed);
+  const gen = generatedMi == null ? null : generatedMi;
+  if (typedMi == null || gen == null) return typedMi !== gen;
+  // Engine clamps custom targets, so compare loosely against the clamped value.
+  return Math.abs(typedMi - gen) > 0.05 && !(typedMi > gen && gen >= 79.9) && !(typedMi < gen && gen <= 8.01);
+}
+
 const INTENSITY_OPTIONS = [['lower', 'Lower'], ['standard', 'Standard'], ['higher', 'Higher']];
 const MILEAGE_OPTIONS = [['very_low', 'Very Low'], ['low', 'Low'], ['standard', 'Standard'], ['high', 'High'], ['very_high', 'Very High']];
 
@@ -825,8 +835,8 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
                 }} />
             </>
           )}
-          {((mode === 'single' && single && (single.volume !== singleVolume || single.intensity !== singleIntensity)) ||
-            (mode === 'plan' && plan && ((plan.weeklyMileage || 'standard') !== weeklyMileage || (plan.workoutIntensity || 'standard') !== planIntensity))) && (
+          {((mode === 'single' && single && (single.volume !== singleVolume || single.intensity !== singleIntensity || targetChanged(single.targetDistance, singleTarget, units))) ||
+            (mode === 'plan' && plan && ((plan.weeklyMileage || 'standard') !== weeklyMileage || (plan.workoutIntensity || 'standard') !== planIntensity || targetChanged(plan.targetWeeklyMiles, planTarget, units)))) && (
             <p className="text-[11px] text-amber-700 dark:text-amber-400">
               Filters changed. Click {mode === 'single' ? 'Suggest Workout' : 'Build Training Plan'} to generate an updated {mode === 'single' ? 'workout' : 'plan'}.
             </p>
