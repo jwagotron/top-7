@@ -1394,36 +1394,34 @@ function finalizeRoundedPlan(plan, reference, { weeklyMileage, workoutIntensity,
     return nearestTraining(wi, toUnits(original[wi].totalKm, units));
   });
 
-  // Keep the five preset levels distinct after rounding.
+  // Keep the five preset levels distinct after rounding, including weeks where
+  // the lowest levels run into the minimum distance for each training day.
+  targets = targets.map((t, wi) => feasible(wi, t));
   if (customPeakMi == null) {
     const currentIdx = MILEAGE_LEVELS.indexOf(weeklyMileage);
+    const lowRecovery = plan.guardrail && plan.guardrail.lowRecovery;
     plan.weeks.forEach((w, wi) => {
       const inf = info[wi];
       if (!inf.training.length) return;
-      const levels = MILEAGE_LEVELS.map(level => {
+      const natural = MILEAGE_LEVELS.map(level => {
         let d = inf.ref * PLAN_MILEAGE_FACTORS[level];
         if (level !== 'standard' && d > weekCapU && d > inf.ref) d = Math.max(inf.ref, weekCapU);
         return nearestTraining(wi, d);
       });
-      // Anchor on the standard week.
+      const levels = natural.map(t => feasible(wi, t));
       for (let i = 1; i >= 0; i--) {
-        if (levels[i] >= levels[i + 1]) levels[i] = levels[i + 1] - 0.5;
+        if (levels[i] >= levels[i + 1]) levels[i] = feasible(wi, levels[i + 1] - 0.5);
       }
-      for (let i = 3; i < levels.length; i++) {
-        if (levels[i] <= levels[i - 1]) levels[i] = levels[i - 1] + 0.5;
-      }
-      const lowRecovery = plan.guardrail && plan.guardrail.lowRecovery;
-      if (!(lowRecovery && currentIdx > 2)) {
-        // Only use the separated value when the existing plan was not already
-        // limited by daily capacity or progression.
-        const natural = nearestTraining(wi, (() => {
-          let d = inf.ref * PLAN_MILEAGE_FACTORS[weeklyMileage];
-          if (weeklyMileage !== 'standard' && d > weekCapU && d > inf.ref) d = Math.max(inf.ref, weekCapU);
-          return d;
-        })());
-        if (Math.abs(targets[wi] - natural) <= 0.5 + DIST_EPS && levels[currentIdx] !== natural) {
-          targets[wi] = levels[currentIdx];
+      for (let i = 1; i < levels.length; i++) {
+        if (levels[i] <= levels[i - 1]) {
+          const next = feasible(wi, levels[i - 1] + 0.5);
+          if (next > levels[i]) levels[i] = next;
         }
+      }
+      if (!(lowRecovery && currentIdx > 2) &&
+          Math.abs(targets[wi] - feasible(wi, natural[currentIdx])) <= 0.5 + DIST_EPS &&
+          levels[currentIdx] !== feasible(wi, natural[currentIdx])) {
+        targets[wi] = levels[currentIdx];
       }
     });
   }
@@ -1442,7 +1440,7 @@ function finalizeRoundedPlan(plan, reference, { weeklyMileage, workoutIntensity,
     });
   }
 
-  targets = targets.map((t, wi) => feasible(wi, t));
+  if (customPeakMi != null) targets = targets.map((t, wi) => feasible(wi, t));
 
   // For a custom peak, raise earlier build weeks if needed so the peak remains
   // reachable without exceeding the 10% weekly progression limit.
