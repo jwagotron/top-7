@@ -703,7 +703,7 @@ function prescribeAdjustedWorkout(base, { distanceKm, intensity = 'standard', zo
 export function suggestWorkout({
   fitness, units = 'mi', focus = 'auto', date, experience = 'intermediate', phase = 'early_build',
   context = {}, recentPlanned = [], excludedTypes = [], excludedDays = [],
-  volume = 'standard', intensity = 'standard',
+  volume = 'standard', intensity = 'standard', targetDistance = null,
 } = {}) {
   if (!fitness || !Number.isFinite(fitness.vdot)) return null;
   const exp = normalizeExperience(experience);
@@ -782,23 +782,59 @@ export function suggestWorkout({
     watchFor.push('For a first-year runner, keep intervals relaxed and stop a rep early if form breaks down.');
   }
 
-  const vol = normalizeLevel(volume);
+  const vol = normalizeMileageLevel(volume);
   const inten = normalizeLevel(intensity);
   let workout = buildWorkout({ kind, date: day, zones, units, experience: exp, weeklyKm, phase });
   const adjustmentNotes = [];
   const adjustmentBadges = [];
-  if ((vol !== 'standard' || inten !== 'standard') && workout && !workout.rest) {
-    const factor = vol === 'lower' ? 0.8 : vol === 'higher' ? 1.2 : 1;
+  // Optional exact target distance, entered in the coach's display units.
+  const rawTarget = parsePositive(targetDistance);
+  let customTargetMi = null;
+  let customClamped = false;
+  if (rawTarget != null && workout && !workout.rest && workout.kind !== 'race') {
+    const targetMi = units === 'km' ? rawTarget / KM_PER_MI : rawTarget;
+    customTargetMi = clamp(targetMi, CUSTOM_SINGLE_MIN_MI, CUSTOM_SINGLE_MAX_MI);
+    customClamped = Math.abs(customTargetMi - targetMi) > 0.001;
+  }
+  if ((vol !== 'standard' || inten !== 'standard' || customTargetMi != null) && workout && !workout.rest) {
     const protect = downgraded || guard.lowRecovery;
     const originalKm = workout.distanceKm;
+    let distanceKm = originalKm * SINGLE_VOLUME_FACTORS[vol];
+    let recoveryLimited = false;
+    if (customTargetMi != null) {
+      distanceKm = mi(customTargetMi);
+      // A recovery day forced by low readiness should not become a big run.
+      if (protect && distanceKm > originalKm) {
+        distanceKm = originalKm;
+        recoveryLimited = true;
+      }
+    } else if (protect && distanceKm > originalKm) {
+      // Keep recovery-protected days from growing.
+      distanceKm = originalKm;
+      recoveryLimited = true;
+    }
+    const dayCapKm = mi(SINGLE_DAY_CAP_MI[exp]);
+    let dayCapped = false;
+    if (distanceKm > dayCapKm && distanceKm > originalKm) {
+      distanceKm = Math.max(originalKm, dayCapKm);
+      dayCapped = true;
+    }
     workout = prescribeAdjustedWorkout(workout, {
-      distanceKm: originalKm * factor, intensity: inten, zones, units, experience: exp,
+      distanceKm, intensity: inten, zones, units, experience: exp,
       skipTypes, protectedRecovery: protect && inten === 'higher',
     });
-    if (vol !== 'standard') {
-      adjustmentBadges.push(LEVEL_NAMES[vol] + ' volume (' + (vol === 'lower' ? '-20%' : '+20%') + ')');
-      adjustmentNotes.push('Volume: ' + LEVEL_NAMES[vol] + '. Distance changed from ' + distLabel(originalKm, units) + ' to ' + distLabel(workout.distanceKm, units) + ' (' + (vol === 'lower' ? 'about 20% less' : 'about 20% more') + '), keeping a sensible warm-up and cool-down.');
+    if (customTargetMi != null) {
+      const label = 'Target distance: ' + distLabel(mi(customTargetMi), units);
+      adjustmentBadges.push(label);
+      adjustmentNotes.push(label + ' (custom). Distance changed from ' + distLabel(originalKm, units) + ' to ' + distLabel(workout.distanceKm, units) + ', keeping a sensible warm-up and cool-down. The mileage preset is overridden while a custom target is set.');
+      if (customClamped) adjustmentNotes.push('The custom target was kept within ' + distLabel(mi(CUSTOM_SINGLE_MIN_MI), units) + ' to ' + distLabel(mi(CUSTOM_SINGLE_MAX_MI), units) + ' for a single high school workout.');
+    } else if (vol !== 'standard') {
+      const f = SINGLE_VOLUME_FACTORS[vol];
+      adjustmentBadges.push(MILEAGE_NAMES[vol] + ' volume (' + pctText(f) + ')');
+      adjustmentNotes.push('Volume: ' + MILEAGE_NAMES[vol] + '. Distance changed from ' + distLabel(originalKm, units) + ' to ' + distLabel(workout.distanceKm, units) + ' (about ' + Math.round(Math.abs(f - 1) * 100) + '% ' + (f < 1 ? 'less' : 'more') + '), keeping a sensible warm-up and cool-down.');
     }
+    if (recoveryLimited) adjustmentNotes.push('Recovery comes first today, so the distance was not increased.');
+    if (dayCapped) adjustmentNotes.push('Distance was limited to ' + distLabel(dayCapKm, units) + ' for a single day at this experience level.');
     if (inten !== 'standard') {
       adjustmentBadges.push(LEVEL_NAMES[inten] + ' intensity');
       if (protect && inten === 'higher') {
@@ -812,6 +848,7 @@ export function suggestWorkout({
     workout.adjustmentBadges = adjustmentBadges;
     workout.volume = vol;
     workout.intensityLevel = inten;
+    if (customTargetMi != null) workout.targetDistance = customTargetMi;
   }
   const why = [...adjustmentNotes];
   if (focus === 'auto') why.push('Auto-Recommend chose this because: ' + autoReason);
@@ -821,7 +858,7 @@ export function suggestWorkout({
   why.push('Target paces come from ' + src + ', which gives a fitness score (VDOT) of about ' + fitness.vdot.toFixed(1) + '.');
 
   for (const n of filterNotes) watchFor.push(n);
-  return { workout, zones, why, watchFor, downgraded, requestedKind, guardrail: guard, fitness, filterBadges: [...adjustmentBadges, ...filterBadges(excludedDays, excludedTypes)], volume: vol, intensity: inten };
+  return { workout, zones, why, watchFor, downgraded, requestedKind, guardrail: guard, fitness, filterBadges: [...adjustmentBadges, ...filterBadges(excludedDays, excludedTypes)], volume: vol, intensity: inten, targetDistance: customTargetMi };
 }
 
 // ---------------------------------------------------------------------------
