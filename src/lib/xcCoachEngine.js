@@ -1,0 +1,803 @@
+/**
+ * AI Coach Assistant — deterministic high-school cross country coaching engine.
+ *
+ * Pure functions only (no network, no SDK). Everything a coach sees — fitness
+ * score (VDOT), training pace zones, race predictions, single workouts and
+ * multi-week plans — is computed here, so the feature works reliably even when
+ * the optional AI explanation is unavailable.
+ *
+ * Fitness math: Jack Daniels & Gilbert VDOT formulas.
+ *   VO2(v)  = -4.60 + 0.182258 v + 0.000104 v^2      (v = meters / minute)
+ *   %VO2(t) = 0.8 + 0.1894393 e^(-0.012778 t) + 0.2989558 e^(-0.1932605 t)  (t = minutes)
+ *   VDOT    = VO2 / %VO2
+ */
+
+export const KM_PER_MI = 1.609344;
+
+export const PR_DISTANCES = {
+  '800m': { meters: 800, label: '800m' },
+  '1600m': { meters: 1600, label: '1600m' },
+  '1mile': { meters: 1609.344, label: '1 Mile' },
+  '3200m': { meters: 3200, label: '3200m' },
+  '2mile': { meters: 3218.688, label: '2 Mile' },
+  '5k': { meters: 5000, label: '5K' },
+  '10k': { meters: 10000, label: '10K' },
+};
+
+/** Map stored PersonalRecord.distance_key values to engine keys. */
+export function normalizeDistanceKey(key) {
+  const k = String(key || '').toLowerCase().replace(/\s+/g, '');
+  if (k === '5k' || k === '5000m') return '5k';
+  if (k === '10k') return '10k';
+  if (k === '3200m' || k === '2mile' || k === '2mi') return '3200m';
+  if (k === '1mile' || k === '1mi' || k === 'mile') return '1mile';
+  if (k === '1600m') return '1600m';
+  if (k === '800m') return '800m';
+  return null;
+}
+
+/** "19:30" -> 1170, "1:02:15" -> 3735, "5:15.4" -> 315.4. Returns null if invalid. */
+export function parseTimeToSeconds(input) {
+  if (input == null) return null;
+  if (typeof input === 'number') return Number.isFinite(input) && input > 0 ? input : null;
+  const s = String(input).trim();
+  if (!s) return null;
+  if (/^\d+(\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    return n > 0 ? n : null;
+  }
+  const parts = s.split(':');
+  if (parts.length < 2 || parts.length > 3) return null;
+  if (!parts.every(p => /^\d+(\.\d+)?$/.test(p))) return null;
+  const nums = parts.map(Number);
+  if (nums.slice(1).some(n => n >= 60)) return null;
+  const sec = parts.length === 3 ? nums[0] * 3600 + nums[1] * 60 + nums[2] : nums[0] * 60 + nums[1];
+  return sec > 0 ? sec : null;
+}
+
+export function formatSeconds(totalSec, { round = true } = {}) {
+  if (totalSec == null || !Number.isFinite(Number(totalSec))) return '--';
+  let s = round ? Math.round(Number(totalSec)) : Number(totalSec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = Math.round(s % 60);
+  if (h > 0) return h + ':' + String(m).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
+  return m + ':' + String(sec).padStart(2, '0');
+}
+
+const vo2AtVelocity = (v) => -4.60 + 0.182258 * v + 0.000104 * v * v;
+const pctVo2AtTime = (t) => 0.8 + 0.1894393 * Math.exp(-0.012778 * t) + 0.2989558 * Math.exp(-0.1932605 * t);
+
+/** Velocity (m/min) that costs a given VO2. */
+function velocityAtVo2(vo2) {
+  const a = 0.000104, b = 0.182258, c = -(4.60 + vo2);
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return 0;
+  return (-b + Math.sqrt(disc)) / (2 * a);
+}
+
+export function vdotFromRace(distanceKey, timeSec) {
+  const d = PR_DISTANCES[normalizeDistanceKey(distanceKey)];
+  const t = Number(timeSec);
+  if (!d || !Number.isFinite(t) || t <= 0) return null;
+  const tMin = t / 60;
+  const v = d.meters / tMin;
+  const vdot = vo2AtVelocity(v) / pctVo2AtTime(tMin);
+  if (!Number.isFinite(vdot) || vdot < 15 || vdot > 90) return null;
+  return vdot;
+}
+
+/** Predict race time (seconds) for a distance at a given VDOT (binary search). */
+export function predictRaceTimeSec(vdot, distanceKey) {
+  const d = PR_DISTANCES[normalizeDistanceKey(distanceKey)];
+  if (!d || !Number.isFinite(vdot) || vdot <= 0) return null;
+  let lo = 60, hi = 4 * 3600;
+  for (let i = 0; i < 80; i++) {
+    const mid = (lo + hi) / 2;
+    const tMin = mid / 60;
+    const est = vo2AtVelocity(d.meters / tMin) / pctVo2AtTime(tMin);
+    if (est > vdot) lo = mid; else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** Seconds per km for running at a fraction of VDOT (e.g. 0.88 = threshold). */
+export function paceSecPerKmAtIntensity(vdot, fraction) {
+  const v = velocityAtVo2(vdot * fraction); // m/min
+  if (!v) return null;
+  return 60000 / v;
+}
+
+export const EXPERIENCE_LEVELS = {
+  beginner: { key: 'beginner', label: 'Beginner / First-Year', baseWeeklyMi: 12, hardDays: 1, longRunShare: 0.25 },
+  intermediate: { key: 'intermediate', label: 'Intermediate / JV', baseWeeklyMi: 20, hardDays: 2, longRunShare: 0.25 },
+  varsity: { key: 'varsity', label: 'Varsity', baseWeeklyMi: 30, hardDays: 2, longRunShare: 0.25 },
+};
+
+export function normalizeExperience(level) {
+  const k = String(level || '').toLowerCase();
+  if (k.startsWith('beg') || k.includes('first')) return 'beginner';
+  if (k.startsWith('var') || k.startsWith('adv')) return 'varsity';
+  return 'intermediate';
+}
+
+export const SEASON_PHASES = {
+  summer_base: { key: 'summer_base', label: 'Summer Base', plain: 'Build aerobic fitness and mileage gradually before racing starts.' },
+  early_build: { key: 'early_build', label: 'Early Season Build', plain: 'Add one or two quality sessions a week while mileage keeps growing slowly.' },
+  mid_season: { key: 'mid_season', label: 'Mid-Season Racing', plain: 'Hold fitness, race most weeks, and keep workouts sharp but not exhausting.' },
+  championship_taper: { key: 'championship_taper', label: 'Championship Taper', plain: 'Cut mileage so legs are fresh for the big races, but keep a little speed.' },
+};
+
+export function normalizePhase(phase) {
+  const k = String(phase || '').toLowerCase();
+  if (k.includes('summer') || k.includes('base')) return 'summer_base';
+  if (k.includes('early') || k.includes('build')) return 'early_build';
+  if (k.includes('taper') || k.includes('champ') || k.includes('peak')) return 'championship_taper';
+  if (k.includes('mid') || k.includes('rac')) return 'mid_season';
+  return 'early_build';
+}
+
+export const ZONE_DEFS = [
+  { key: 'easy', name: 'Easy / Recovery', short: 'Easy', fractions: [0.62, 0.70], plain: 'Conversational pace. The athlete should be able to speak in full sentences. Most weekly miles belong here.', color: 'green' },
+  { key: 'steady', name: 'Steady / Long Run', short: 'Steady', fractions: [0.70, 0.77], plain: 'Relaxed but with a little purpose. Used for long runs and steady aerobic running. Short sentences are fine.', color: 'teal' },
+  { key: 'tempo', name: 'Tempo / Threshold', short: 'Tempo', fractions: [0.83, 0.88], plain: 'Comfortably hard, about a 1-hour race effort. The athlete can say only a few words at a time.', color: 'amber' },
+  { key: 'interval', name: 'VO2 Max Intervals', short: 'Intervals', fractions: [0.95, 1.00], plain: 'Hard 3 to 5 minute repeats, about 2-mile race effort. Breathing is heavy; keep form smooth.', color: 'orange' },
+  { key: 'rep', name: 'Repetitions / Strides', short: 'Reps', fractions: [1.05, 1.10], plain: 'Fast and relaxed, about 1-mile race effort, with full recovery. Builds form and speed, not fitness.', color: 'red' },
+];
+
+function paceRange(vdot, fractions, units) {
+  const factor = units === 'km' ? 1 : KM_PER_MI;
+  // Faster pace (smaller seconds) comes from the higher intensity fraction.
+  const fast = paceSecPerKmAtIntensity(vdot, fractions[1]) * factor;
+  const slow = paceSecPerKmAtIntensity(vdot, fractions[0]) * factor;
+  return { fastSec: Math.round(fast), slowSec: Math.round(slow) };
+}
+
+export function formatPaceRange(range, units) {
+  if (!range) return '--';
+  const u = units === 'km' ? '/km' : '/mi';
+  return formatSeconds(range.fastSec) + '–' + formatSeconds(range.slowSec) + ' ' + u;
+}
+
+export function computePaceZones(vdot, units = 'mi') {
+  if (!Number.isFinite(vdot)) return [];
+  return ZONE_DEFS.map(z => {
+    const range = paceRange(vdot, z.fractions, units);
+    return { key: z.key, name: z.name, short: z.short, plain: z.plain, color: z.color, ...range, display: formatPaceRange(range, units) };
+  });
+}
+
+/**
+ * Pick the best fitness estimate.
+ * Priority: coach-entered/stored PR (performance based) > Garmin VO2 max.
+ * If several PRs exist, use the one giving the highest VDOT only if it is a
+ * supported distance; otherwise the most recent supported PR.
+ */
+export function estimateFitness({ prDistance, prTimeSec, vo2Max, records = [] } = {}) {
+  const direct = vdotFromRace(prDistance, prTimeSec);
+  if (direct) {
+    return { vdot: direct, source: 'pr', prDistance: normalizeDistanceKey(prDistance), prTimeSec: Number(prTimeSec) };
+  }
+  const candidates = (records || [])
+    .map(r => ({ key: normalizeDistanceKey(r.distance_key), sec: Number(r.time_seconds), date: r.date_set || '' }))
+    .filter(r => r.key && r.sec > 0)
+    .map(r => ({ ...r, vdot: vdotFromRace(r.key, r.sec) }))
+    .filter(r => r.vdot);
+  if (candidates.length) {
+    // Prefer 5K/3200m (closest to XC race distance), else most recent.
+    const pref = ['5k', '3200m', '2mile', '1mile', '1600m', '800m', '10k'];
+    candidates.sort((a, b) => {
+      const pa = pref.indexOf(a.key), pb = pref.indexOf(b.key);
+      if (pa !== pb) return pa - pb;
+      return a.date < b.date ? 1 : -1;
+    });
+    const best = candidates[0];
+    return { vdot: best.vdot, source: 'stored_pr', prDistance: best.key, prTimeSec: best.sec, prDate: best.date || null };
+  }
+  const v = Number(vo2Max);
+  if (Number.isFinite(v) && v >= 20 && v <= 90) {
+    return { vdot: v, source: 'vo2max', vo2Max: v };
+  }
+  return null;
+}
+
+export function racePredictions(vdot) {
+  if (!Number.isFinite(vdot)) return [];
+  return [
+    { key: '5k', label: '5K' },
+    { key: '3200m', label: '3200m / 2 Mile' },
+    { key: '1600m', label: '1600m' },
+    { key: '800m', label: '800m' },
+  ].map(d => {
+    const sec = predictRaceTimeSec(vdot, d.key);
+    return { ...d, seconds: sec, display: formatSeconds(sec) };
+  });
+}
+
+export function fitnessLabel(vdot) {
+  if (!Number.isFinite(vdot)) return '';
+  if (vdot < 35) return 'Developing';
+  if (vdot < 42) return 'Beginner / JV range';
+  if (vdot < 50) return 'Solid JV / developing varsity';
+  if (vdot < 58) return 'Varsity range';
+  return 'Top varsity / elite HS range';
+}
+
+// ---------------------------------------------------------------------------
+// Dates (local, date-only strings)
+// ---------------------------------------------------------------------------
+export function toDateStr(d) {
+  const dt = d instanceof Date ? d : new Date(d);
+  return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+}
+export function addDays(dateStr, n) {
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
+  const dt = new Date(y, m - 1, d + n);
+  return toDateStr(dt);
+}
+/** 0 = Monday ... 6 = Sunday */
+export function weekdayIndex(dateStr) {
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
+  return (new Date(y, m - 1, d).getDay() + 6) % 7;
+}
+export const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+function activityDate(a) {
+  if (!a || !a.started_at) return null;
+  const t = new Date(a.started_at).getTime();
+  if (!Number.isFinite(t)) return null;
+  const off = Number(a.utc_offset_sec);
+  return new Date(t + (Number.isFinite(off) ? off : 0) * 1000).toISOString().slice(0, 10);
+}
+
+// ---------------------------------------------------------------------------
+// Garmin / wearable context
+// ---------------------------------------------------------------------------
+/**
+ * Summarize the athlete's consented synced runs (last 4 weeks) and latest
+ * consented daily wellness. Inputs are whatever the consent-checked coach
+ * endpoints returned; missing data simply yields nulls.
+ */
+export function analyzeWearableContext({ activities = [], metrics = [], today = new Date() } = {}) {
+  const todayStr = toDateStr(today);
+  const startStr = addDays(todayStr, -27);
+  const runs = (activities || []).filter(a => {
+    if (!a) return false;
+    if (a.sport && a.sport !== 'run') return false;
+    if (a.import_status === 'duplicate' || a.duplicate_of) return false;
+    const d = activityDate(a);
+    return d && d >= startStr && d <= todayStr;
+  });
+  const weekly = [0, 0, 0, 0];
+  let longestKm = 0;
+  let totalKm = 0;
+  let totalSec = 0;
+  for (const a of runs) {
+    const d = activityDate(a);
+    const km = (Number(a.distance_m) || 0) / 1000;
+    if (km <= 0) continue;
+    const daysAgo = Math.round((new Date(todayStr + 'T12:00:00Z') - new Date(d + 'T12:00:00Z')) / 86400000);
+    const bucket = Math.min(3, Math.max(0, Math.floor(daysAgo / 7)));
+    weekly[bucket] += km;
+    totalKm += km;
+    const secs = Number(a.moving_sec) > 0 ? Number(a.moving_sec) : Number(a.elapsed_sec) || 0;
+    totalSec += secs;
+    if (km > longestKm) longestKm = km;
+  }
+  const weeksWithData = weekly.filter(w => w > 0).length;
+  const avgWeeklyKm = weeksWithData ? totalKm / 4 : null;
+  const last7Km = weekly[0];
+  const prev7Km = weekly[1];
+
+  const rows = (metrics || []).filter(m => m && m.date && String(m.date).slice(0, 10) <= todayStr)
+    .sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1));
+  const latest = rows[0] || null;
+  let readiness = null;
+  let sleepHours = null;
+  if (latest) {
+    if (latest.readiness_score != null && Number.isFinite(Number(latest.readiness_score))) readiness = Number(latest.readiness_score);
+    if (latest.sleep_seconds != null && Number(latest.sleep_seconds) > 0) sleepHours = Number(latest.sleep_seconds) / 3600;
+  }
+  return {
+    runCount: runs.length,
+    hasRuns: runs.length > 0,
+    avgWeeklyKm,
+    avgWeeklyMi: avgWeeklyKm == null ? null : avgWeeklyKm / KM_PER_MI,
+    last7Km,
+    prev7Km,
+    weeklyKmNewestFirst: weekly,
+    longestRunKm: longestKm || null,
+    avgPaceSecPerKm: totalKm > 0 && totalSec > 0 ? totalSec / totalKm : null,
+    latestMetricDate: latest ? String(latest.date).slice(0, 10) : null,
+    readinessScore: readiness,
+    sleepHours,
+    restingHr: latest && latest.resting_hr != null ? Number(latest.resting_hr) : null,
+    hrvMs: latest && latest.hrv_ms != null ? Number(latest.hrv_ms) : null,
+  };
+}
+
+/**
+ * Recovery guardrail. Low readiness (<50) or short sleep (<6h) means a hard
+ * session should become an easy/recovery day.
+ */
+export function recoveryGuardrail(ctx = {}) {
+  const reasons = [];
+  if (ctx.readinessScore != null && ctx.readinessScore < 50) reasons.push('Top 7 Readiness is ' + Math.round(ctx.readinessScore) + ' (below 50)');
+  if (ctx.sleepHours != null && ctx.sleepHours < 6) reasons.push('sleep was ' + ctx.sleepHours.toFixed(1) + ' hours (under 6)');
+  return {
+    lowRecovery: reasons.length > 0,
+    reasons,
+    message: reasons.length
+      ? 'Recovery is low: ' + reasons.join(' and ') + '. Recommend an Easy/Recovery day instead of hard intervals.'
+      : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Workout building blocks
+// ---------------------------------------------------------------------------
+const HARD_KINDS = new Set(['tempo', 'interval', 'hill_repeats', 'race', 'fartlek']);
+export function isHardKind(kind) { return HARD_KINDS.has(kind); }
+
+function zoneOf(zones, key) { return zones.find(z => z.key === key) || null; }
+
+function distLabel(km, units) {
+  const v = units === 'km' ? km : km / KM_PER_MI;
+  const r = Math.round(v * 10) / 10;
+  return r + ' ' + (units === 'km' ? 'km' : 'mi');
+}
+function roundDist(km, units) {
+  // Round to nearest 0.25 of the display unit for clean prescriptions.
+  const v = units === 'km' ? km : km / KM_PER_MI;
+  const r = Math.round(v * 4) / 4;
+  return units === 'km' ? r : r * KM_PER_MI;
+}
+const mi = (x) => x * KM_PER_MI;
+
+function paceText(zones, key) {
+  const z = zoneOf(zones, key);
+  return z ? z.display : '';
+}
+
+/**
+ * Build one structured workout.
+ * kind: easy | recovery | long_run | tempo | interval | hill_repeats | fartlek | strides | shakeout | race | rest
+ */
+export function buildWorkout({ kind, date, zones, units = 'mi', experience = 'intermediate', weeklyKm = null, phase = 'early_build', easyKm = null }) {
+  const exp = normalizeExperience(experience);
+  const baseEasyKm = easyKm != null ? easyKm : (weeklyKm ? weeklyKm * 0.16 : mi(exp === 'beginner' ? 2.5 : exp === 'varsity' ? 5 : 3.5));
+  const easyDist = Math.max(mi(exp === 'beginner' ? 1.5 : 2), roundDist(baseEasyKm, units));
+  const w = { date, kind, sport: 'run' };
+  const zEasy = paceText(zones, 'easy');
+  const zSteady = paceText(zones, 'steady');
+  const zTempo = paceText(zones, 'tempo');
+  const zInt = paceText(zones, 'interval');
+  const zRep = paceText(zones, 'rep');
+
+  switch (kind) {
+    case 'rest':
+      return { ...w, title: 'Rest Day', run_type: 'recovery', intensity: 'recovery', distanceKm: 0, targetPace: '', warmup: '', mainSet: 'No running today. Light walking, stretching, or mobility is fine.', cooldown: '', note: 'Rest lets the body adapt and get stronger. Skipping rest is the most common beginner mistake.', rest: true };
+    case 'recovery':
+      return { ...w, title: 'Recovery Run', run_type: 'recovery', intensity: 'recovery', distanceKm: roundDist(easyDist * 0.75, units), targetPace: zEasy, warmup: 'Start very slowly for the first 5 minutes.', mainSet: 'Very easy relaxed running at ' + zEasy + ' or slower. Walk breaks are OK.', cooldown: '5 minutes of light stretching.', note: 'This should feel almost too easy. It helps the athlete recover between harder days.' };
+    case 'strides':
+      return { ...w, title: 'Easy Run + Strides', run_type: 'easy', intensity: 'easy', distanceKm: easyDist, targetPace: zEasy, warmup: 'Easy jog at ' + zEasy + '.', mainSet: 'Easy running, then ' + (exp === 'beginner' ? 4 : 6) + ' × 20-second strides at ' + zRep + ' (fast but relaxed), walking back to recover fully.', cooldown: '5 minutes easy jog and light stretching.', note: 'Strides are short, smooth accelerations, not sprints. They keep legs quick without adding fatigue.' };
+    case 'long_run': {
+      const cap = weeklyKm ? weeklyKm * 0.25 : mi(exp === 'beginner' ? 4 : exp === 'varsity' ? 9 : 6);
+      const target = weeklyKm ? Math.min(weeklyKm * 0.25, weeklyKm * (exp === 'beginner' ? 0.25 : 0.28)) : cap;
+      const d = Math.max(easyDist, roundDist(Math.min(target, cap), units));
+      return { ...w, title: 'Long Run', run_type: 'long_run', intensity: 'easy', distanceKm: d, targetPace: zEasy, warmup: 'First mile very easy.', mainSet: 'Steady easy running at ' + zEasy + ' to ' + zSteady + '. Keep it conversational the whole way.', cooldown: '5–10 minutes of stretching and water.', note: 'The long run builds endurance. It should be the longest run of the week but no more than about a quarter of weekly mileage.' };
+    }
+    case 'tempo': {
+      const tempoMi = exp === 'beginner' ? 1.5 : exp === 'varsity' ? 3 : 2;
+      const warm = mi(exp === 'beginner' ? 1 : 1.5);
+      return { ...w, title: 'Tempo Run', run_type: 'tempo', intensity: 'moderate', distanceKm: roundDist(warm * 2 + mi(tempoMi), units), targetPace: zTempo, warmup: distLabel(warm, units) + ' easy jog at ' + zEasy + ', plus dynamic drills and 4 strides.', mainSet: (exp === 'beginner' ? '2 × ' + distLabel(mi(0.75), units) : distLabel(mi(tempoMi), units)) + ' at tempo pace ' + zTempo + ' (comfortably hard)' + (exp === 'beginner' ? ' with 2 minutes easy jog between.' : '.'), cooldown: distLabel(warm, units) + ' easy jog at ' + zEasy + '.', note: 'Tempo teaches the athlete to hold a strong, controlled effort. If they cannot speak a few words, they are going too fast.' };
+    }
+    case 'interval': {
+      const reps = exp === 'beginner' ? 4 : exp === 'varsity' ? 6 : 5;
+      const warm = mi(1.5);
+      return { ...w, title: 'VO2 Max Intervals', run_type: 'interval', intensity: 'hard', distanceKm: roundDist(warm * 2 + mi(reps * 0.5) + mi(reps * 0.25), units), targetPace: zInt, warmup: distLabel(warm, units) + ' easy jog, dynamic drills, 4 strides.', mainSet: reps + ' × 800m at interval pace ' + zInt + ' with 400m easy jog recovery between reps.', cooldown: distLabel(warm, units) + ' easy jog.', note: 'Hard but controlled repeats. Every rep should be about the same speed; if the last rep is much slower, the first reps were too fast.' };
+    }
+    case 'hill_repeats': {
+      const reps = exp === 'beginner' ? 6 : exp === 'varsity' ? 10 : 8;
+      const warm = mi(1.5);
+      return { ...w, title: 'Hill Repeats', run_type: 'hill_repeats', intensity: 'hard', distanceKm: roundDist(warm * 2 + mi(2), units), targetPace: 'Hard effort (by feel)', warmup: distLabel(warm, units) + ' easy jog to the hill, dynamic drills.', mainSet: reps + ' × 45–60 seconds up a moderate hill at strong effort, jog or walk back down to recover.', cooldown: distLabel(warm, units) + ' easy jog.', note: 'Hills build strength and power with less pounding than flat speed work. Focus on tall posture and driving the knees.' };
+    }
+    case 'fartlek': {
+      const warm = mi(1);
+      return { ...w, title: 'Fartlek (Speed Play)', run_type: 'fartlek', intensity: 'moderate', distanceKm: roundDist(easyDist + mi(0.5), units), targetPace: zTempo + ' surges', warmup: distLabel(warm, units) + ' easy jog.', mainSet: (exp === 'beginner' ? 6 : 8) + ' × 1 minute at tempo pace ' + zTempo + ', with 2 minutes easy jogging between.', cooldown: distLabel(warm, units) + ' easy jog.', note: 'A gentle introduction to faster running. Great for newer runners because it is less intimidating than timed intervals.' };
+    }
+    case 'shakeout':
+      return { ...w, title: 'Pre-Race Shakeout', run_type: 'easy', intensity: 'easy', distanceKm: roundDist(mi(exp === 'beginner' ? 1.5 : 2.5), units), targetPace: zEasy, warmup: 'Easy jog.', mainSet: 'Short easy run at ' + zEasy + ', then 4 × 20-second strides and 2 × 1-minute pickups at race effort.', cooldown: 'Light stretching.', note: 'The day before a race: loosen the legs, stay relaxed, and finish feeling like you could do more.' };
+    case 'race':
+      return { ...w, title: 'Race Day', run_type: 'race', intensity: 'race_pace', distanceKm: mi(3.10686), targetPace: 'Race effort', warmup: '15–20 minutes easy jog, drills, 4 strides.', mainSet: 'Race the 5K. Start controlled for the first mile, push the middle, and give everything in the last 800m.', cooldown: '10–15 minutes easy jog.', note: 'Racing replaces the hard workout this week. Keep the other days easy.' };
+    case 'easy':
+    default:
+      return { ...w, title: 'Easy Run', run_type: 'easy', intensity: 'easy', distanceKm: easyDist, targetPace: zEasy, warmup: 'Start slowly for the first 5 minutes.', mainSet: 'Easy conversational running at ' + zEasy + '. Full sentences should be possible.', cooldown: '5 minutes of light stretching.', note: 'Easy running builds the aerobic base that everything else depends on.' };
+  }
+}
+
+export const WORKOUT_FOCUSES = [
+  { key: 'auto', label: 'Auto-Recommend' },
+  { key: 'easy', label: 'Easy Aerobic' },
+  { key: 'tempo', label: 'Tempo / Threshold' },
+  { key: 'interval', label: 'VO2 Max Intervals' },
+  { key: 'hill_repeats', label: 'Hill Repeats / Strength' },
+  { key: 'long_run', label: 'Long Run' },
+  { key: 'shakeout', label: 'Pre-Race Shakeout' },
+];
+
+/**
+ * Mode A: suggest one workout.
+ * recentPlanned: planned workouts for this athlete [{ scheduled_date, run_type }]
+ */
+export function suggestWorkout({
+  fitness, units = 'mi', focus = 'auto', date, experience = 'intermediate', phase = 'early_build',
+  context = {}, recentPlanned = [],
+} = {}) {
+  if (!fitness || !Number.isFinite(fitness.vdot)) return null;
+  const exp = normalizeExperience(experience);
+  const zones = computePaceZones(fitness.vdot, units);
+  const day = date || toDateStr(new Date());
+  const guard = recoveryGuardrail(context);
+  const weeklyKm = context.avgWeeklyKm || null;
+
+  const hardNearby = (recentPlanned || []).filter(p => {
+    if (!p || !p.scheduled_date) return false;
+    const diff = Math.abs(Math.round((new Date(String(p.scheduled_date).slice(0, 10) + 'T12:00:00Z') - new Date(day + 'T12:00:00Z')) / 86400000));
+    return diff > 0 && diff <= 1 && isHardKind(p.run_type);
+  });
+  const hardLast7 = (recentPlanned || []).filter(p => {
+    if (!p || !p.scheduled_date) return false;
+    const diff = Math.round((new Date(day + 'T12:00:00Z') - new Date(String(p.scheduled_date).slice(0, 10) + 'T12:00:00Z')) / 86400000);
+    return diff >= 0 && diff < 7 && isHardKind(p.run_type);
+  }).length;
+  const maxHard = EXPERIENCE_LEVELS[exp].hardDays;
+
+  let kind = focus;
+  let autoReason = '';
+  if (focus === 'auto') {
+    const wd = weekdayIndex(day);
+    if (wd === 6) { kind = 'long_run'; autoReason = 'Sunday is a natural long-run day.'; }
+    else if (hardLast7 >= maxHard) { kind = 'easy'; autoReason = 'This athlete already has ' + hardLast7 + ' hard session' + (hardLast7 === 1 ? '' : 's') + ' in the last 7 days, so today should be easy.'; }
+    else if (wd === 1) { kind = exp === 'beginner' ? 'fartlek' : 'interval'; autoReason = 'Tuesday is a good day for the week\'s harder session.'; }
+    else if (wd === 3) { kind = 'tempo'; autoReason = 'Thursday works well for a tempo, with easy days around it.'; }
+    else if (wd === 4) { kind = 'shakeout'; autoReason = 'Friday is often the day before a Saturday race.'; }
+    else { kind = 'strides'; autoReason = 'An easy day with strides keeps legs fresh and quick.'; }
+  }
+
+  const watchFor = [];
+  let downgraded = false;
+  const requestedKind = kind;
+  if (guard.lowRecovery && (isHardKind(kind) || kind === 'long_run')) {
+    kind = 'recovery';
+    downgraded = true;
+    watchFor.push(guard.message);
+  } else if (guard.lowRecovery) {
+    watchFor.push(guard.message);
+  }
+  if (!downgraded && isHardKind(kind) && hardNearby.length) {
+    kind = 'easy';
+    downgraded = true;
+    watchFor.push('A hard workout is already planned the day before or after. Two hard days in a row raise injury risk, so today is suggested as easy.');
+  }
+  if (!downgraded && isHardKind(kind) && hardLast7 >= maxHard) {
+    watchFor.push('This athlete already has ' + hardLast7 + ' hard sessions planned in the past week. Consider making this one easy.');
+  }
+  if (context.prev7Km > 0 && context.last7Km > context.prev7Km * 1.10) {
+    const pct = Math.round((context.last7Km / context.prev7Km - 1) * 100);
+    watchFor.push('Mileage jumped about ' + pct + '% in the last 7 days versus the week before. Keep increases near 10% per week and watch for soreness.');
+  }
+  if (!context.hasRuns) {
+    watchFor.push('No shared watch runs in the last 4 weeks, so distance is based on experience level. Adjust to what the athlete is used to.');
+  }
+  if (exp === 'beginner' && (kind === 'interval')) {
+    watchFor.push('For a first-year runner, keep intervals relaxed and stop a rep early if form breaks down.');
+  }
+
+  const workout = buildWorkout({ kind, date: day, zones, units, experience: exp, weeklyKm, phase });
+  const why = [];
+  if (focus === 'auto') why.push('Auto-Recommend chose this because: ' + autoReason);
+  if (downgraded) why.push('The requested ' + (WORKOUT_FOCUSES.find(f => f.key === requestedKind)?.label || requestedKind) + ' session was changed to protect recovery.');
+  why.push(workout.note);
+  const src = fitness.source === 'vo2max' ? 'Garmin VO2 max of ' + fitness.vo2Max : 'the ' + (PR_DISTANCES[fitness.prDistance]?.label || '') + ' time of ' + formatSeconds(fitness.prTimeSec);
+  why.push('Target paces come from ' + src + ', which gives a fitness score (VDOT) of about ' + fitness.vdot.toFixed(1) + '.');
+
+  return { workout, zones, why, watchFor, downgraded, requestedKind, guardrail: guard, fitness };
+}
+
+// ---------------------------------------------------------------------------
+// Mode B: multi-week plan
+// ---------------------------------------------------------------------------
+const DAY_PATTERNS = {
+  4: [0, 2, 4, 6],
+  5: [0, 1, 3, 4, 6],
+  6: [0, 1, 2, 3, 4, 6],
+};
+
+function phaseWeekKinds(phase, weekIdx, weeks, exp) {
+  const hardOk = true;
+  const q1 = exp === 'beginner' ? 'fartlek' : 'interval';
+  switch (phase) {
+    case 'summer_base':
+      return { quality1: weekIdx % 2 === 0 ? 'strides' : 'fartlek', quality2: 'strides', long: 'long_run', qualityIsHard: weekIdx % 2 !== 0 };
+    case 'early_build':
+      return { quality1: q1, quality2: 'tempo', long: 'long_run', qualityIsHard: hardOk };
+    case 'mid_season':
+      return { quality1: 'tempo', quality2: exp === 'beginner' ? 'strides' : 'interval', long: 'long_run', qualityIsHard: true };
+    case 'championship_taper':
+    default:
+      return { quality1: weekIdx === weeks - 1 ? 'shakeout' : 'tempo', quality2: 'strides', long: 'long_run', qualityIsHard: weekIdx !== weeks - 1 };
+  }
+}
+
+function weeklyTargetsMi({ startMi, weeks, phase, exp }) {
+  const out = [];
+  let cur = startMi;
+  for (let i = 0; i < weeks; i++) {
+    if (i === 0) { out.push(cur); continue; }
+    if (phase === 'championship_taper') {
+      const cuts = weeks === 1 ? [0.8] : weeks === 2 ? [0.85, 0.7] : [0.9, 0.8, 0.65];
+      cur = startMi * (cuts[i] ?? 0.65);
+    } else if (phase === 'mid_season') {
+      cur = cur * 1.0;
+    } else if (weeks === 4 && i === 3 && phase === 'early_build') {
+      cur = cur * 0.9; // recovery week
+    } else {
+      cur = cur * (exp === 'beginner' ? 1.08 : 1.08);
+    }
+    out.push(cur);
+  }
+  return out;
+}
+
+/**
+ * Mode B: build a 1, 2 or 4 week plan starting on the Monday of startDate's week
+ * (or startDate if it is a Monday). Returns weeks with day-by-day workouts.
+ */
+export function buildTrainingPlan({
+  fitness, units = 'mi', weeks = 4, phase = 'early_build', experience = 'intermediate',
+  daysPerWeek = 5, raceDay = null, startDate, context = {},
+} = {}) {
+  if (!fitness || !Number.isFinite(fitness.vdot)) return null;
+  const exp = normalizeExperience(experience);
+  const ph = normalizePhase(phase);
+  const nWeeks = [1, 2, 4].includes(Number(weeks)) ? Number(weeks) : 4;
+  const dpw = [4, 5, 6].includes(Number(daysPerWeek)) ? Number(daysPerWeek) : 5;
+  const zones = computePaceZones(fitness.vdot, units);
+  const start = startDate || toDateStr(new Date());
+  const monday = addDays(start, -weekdayIndex(start));
+
+  const baseMi = context.avgWeeklyMi && context.avgWeeklyMi > 3
+    ? context.avgWeeklyMi
+    : EXPERIENCE_LEVELS[exp].baseWeeklyMi;
+  const startMi = baseMi;
+  const targets = weeklyTargetsMi({ startMi, weeks: nWeeks, phase: ph, exp });
+  const guard = recoveryGuardrail(context);
+
+  let raceIdx = null;
+  if (raceDay != null && raceDay !== '' && raceDay !== 'none') {
+    const r = String(raceDay).toLowerCase();
+    const map = { monday: 0, tuesday: 1, wednesday: 2, thursday: 3, friday: 4, saturday: 5, sunday: 6 };
+    raceIdx = map[r] != null ? map[r] : (Number.isFinite(Number(raceDay)) ? Number(raceDay) : null);
+  }
+
+  const pattern = DAY_PATTERNS[dpw];
+  const planWeeks = [];
+  for (let w = 0; w < nWeeks; w++) {
+    const weekStart = addDays(monday, w * 7);
+    const targetMi = targets[w];
+    const weeklyKm = mi(targetMi);
+    const kinds = phaseWeekKinds(ph, w, nWeeks, exp);
+    const days = [];
+    const runningDays = new Set(pattern);
+
+    // Race day for this week, only when the coach picked one and the phase includes racing.
+    let raceThisWeek = null;
+    if (raceIdx != null && (ph === 'mid_season' || ph === 'championship_taper')) raceThisWeek = raceIdx;
+
+    const slots = {};
+    for (let d = 0; d < 7; d++) slots[d] = runningDays.has(d) ? 'easy' : 'rest';
+    if (raceThisWeek != null) slots[raceThisWeek] = 'race';
+
+    // Long run: Sunday, unless Sunday is race day or the day after a Saturday race.
+    let longIdx = 6;
+    if (raceThisWeek === 6) longIdx = 5;
+    if (raceThisWeek === 5) longIdx = 0;
+    if (slots[longIdx] === 'rest') {
+      const alt = [6, 5, 0, 4, 2].find(d => slots[d] === 'easy' && d !== raceThisWeek);
+      if (alt != null) longIdx = alt;
+    }
+    if (slots[longIdx] === 'easy') slots[longIdx] = kinds.long;
+
+    // Day after a race is recovery.
+    if (raceThisWeek != null && raceThisWeek < 6 && slots[raceThisWeek + 1] === 'easy') slots[raceThisWeek + 1] = 'recovery';
+    // Day before a race is a short shakeout.
+    if (raceThisWeek != null && raceThisWeek > 0 && slots[raceThisWeek - 1] !== 'race') {
+      if (slots[raceThisWeek - 1] === 'easy' || slots[raceThisWeek - 1] === kinds.long) slots[raceThisWeek - 1] = 'shakeout';
+    }
+
+    const isAdjacentHard = (d) => [d - 1, d + 1].some(x => x >= 0 && x < 7 && (slots[x] === 'race' || isHardKind(slots[x])));
+    const place = (kind, preferred) => {
+      const order = [preferred, ...pattern].filter((v, i, arr) => arr.indexOf(v) === i);
+      for (const d of order) {
+        if (slots[d] !== 'easy') continue;
+        if (isHardKind(kind) && isAdjacentHard(d)) continue;
+        slots[d] = kind;
+        return true;
+      }
+      return false;
+    };
+    place(kinds.quality1, 1);
+    const racesThisWeek = raceThisWeek != null;
+    if (exp !== 'beginner' && dpw >= 5) {
+      // In a race week, the second quality day becomes strides so the race is the hard effort.
+      place(racesThisWeek ? 'strides' : kinds.quality2, 3);
+    }
+    if (slots[0] === 'easy' && dpw >= 5) slots[0] = 'strides';
+
+    // Recovery guardrail applies to the first days of week 1 only (today's state).
+    if (w === 0 && guard.lowRecovery) {
+      const firstRun = pattern[0];
+      if (isHardKind(slots[firstRun])) slots[firstRun] = 'recovery';
+    }
+
+    // Build workouts, then scale distances to weekly target.
+    const built = [];
+    for (let d = 0; d < 7; d++) {
+      const date = addDays(weekStart, d);
+      built.push(buildWorkout({ kind: slots[d], date, zones, units, experience: exp, weeklyKm, phase: ph }));
+    }
+    const sumKm = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
+    if (sumKm > 0) {
+      const scale = weeklyKm / sumKm;
+      for (const b of built) {
+        if (b.distanceKm > 0 && b.kind !== 'race') b.distanceKm = Math.max(mi(1), roundDist(b.distanceKm * scale, units));
+      }
+      // Enforce long-run cap at 25% of weekly volume.
+      const total = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
+      for (const b of built) {
+        if (b.kind === 'long_run' && b.distanceKm > total * 0.25 + 0.01) {
+          const excess = b.distanceKm - total * 0.25;
+          b.distanceKm = roundDist(total * 0.25, units);
+          const easyDays = built.filter(x => x.kind === 'easy' || x.kind === 'strides' || x.kind === 'recovery');
+          if (easyDays.length) easyDays[0].distanceKm = roundDist(easyDays[0].distanceKm + excess / easyDays.length * easyDays.length, units);
+        }
+      }
+    }
+    for (const b of built) b.weekday = WEEKDAY_NAMES[weekdayIndex(b.date)];
+
+    // Rounding can push a ramp slightly past the target; trim easy running so no
+    // week grows more than 10% over the previous week.
+    if (w > 0 && ph !== 'championship_taper') {
+      const prevTotal = planWeeks[w - 1].totalKm;
+      let total = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
+      let guardN = 0;
+      while (prevTotal > 0 && total > prevTotal * 1.10 && guardN < 40) {
+        const adjustable = built.filter(b => b.distanceKm > mi(1) && b.kind !== 'race')
+          .sort((a, b) => b.distanceKm - a.distanceKm);
+        if (!adjustable.length) break;
+        adjustable[0].distanceKm = Math.max(mi(1), adjustable[0].distanceKm - mi(0.25));
+        total = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
+        guardN++;
+      }
+    }
+
+    const totalKm = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
+    const hardCount = built.filter(b => isHardKind(b.kind) && b.kind !== 'race').length + built.filter(b => b.kind === 'race').length;
+    const prevMi = w === 0 ? null : planWeeks[w - 1].totalKm / KM_PER_MI;
+    const changePct = prevMi ? Math.round((totalKm / KM_PER_MI / prevMi - 1) * 100) : null;
+    const badges = [];
+    if (changePct == null) badges.push(context.avgWeeklyMi ? 'Starts from recent average mileage' : 'Starts from ' + EXPERIENCE_LEVELS[exp].label + ' baseline');
+    else if (changePct > 0) badges.push('+' + changePct + '% ' + (changePct <= 10 ? 'safe ramp' : 'check ramp'));
+    else if (changePct < 0) badges.push(changePct + '% ' + (ph === 'championship_taper' ? 'taper' : 'easier week'));
+    else badges.push('Holds steady');
+    badges.push(hardCount + ' quality day' + (hardCount === 1 ? '' : 's') + (built.some(b => b.kind === 'long_run') ? ' + 1 long run' : ''));
+
+    planWeeks.push({
+      index: w + 1,
+      startDate: weekStart,
+      endDate: addDays(weekStart, 6),
+      targetMi,
+      totalKm,
+      changePct,
+      badges,
+      days: built,
+    });
+  }
+
+  const notes = [
+    SEASON_PHASES[ph].plain,
+    'Weekly mileage never increases more than about 10% from one week to the next.',
+    'Hard days are separated by easy or rest days, and the long run stays near a quarter of weekly mileage.',
+  ];
+  if (exp === 'beginner') notes.push('For a first-year runner, only one harder session per week is used, and fartlek replaces harder intervals.');
+  if (!context.avgWeeklyMi) notes.push('No recent shared mileage was found, so the plan starts from a typical ' + EXPERIENCE_LEVELS[exp].label + ' weekly volume. Adjust if the athlete runs more or less.');
+  if (guard.lowRecovery) notes.push(guard.message + ' The first hard day of week 1 was adjusted if needed.');
+
+  return { weeks: planWeeks, zones, phase: ph, experience: exp, daysPerWeek: dpw, notes, guardrail: guard, fitness, units };
+}
+
+// ---------------------------------------------------------------------------
+// PlannedWorkout payload mapping
+// ---------------------------------------------------------------------------
+const RUN_TYPES = new Set(['easy', 'long_run', 'tempo', 'interval', 'fartlek', 'hill_repeats', 'race', 'recovery', 'progression']);
+const INTENSITIES = new Set(['easy', 'moderate', 'hard', 'race_pace', 'recovery']);
+
+function paceMidpoint(workout) {
+  if (!workout.targetPace) return '';
+  const m = String(workout.targetPace).match(/(\d+:\d{2})(?:[–-](\d+:\d{2}))?\s*(\/\w+)?/);
+  if (!m) return workout.targetPace;
+  return m[1] + (m[2] ? '–' + m[2] : '') + (m[3] ? ' ' + m[3] : '');
+}
+
+/** Map an engine workout to a PlannedWorkout record (schema fields only). */
+export function toPlannedWorkoutPayload(workout, { athleteEmail, teamId, units = 'mi', coachNote = '' } = {}) {
+  if (!workout || workout.rest || !(workout.distanceKm > 0)) return null;
+  const km = Math.round(workout.distanceKm * 100) / 100;
+  const payload = {
+    title: workout.title,
+    sport: 'run',
+    run_type: RUN_TYPES.has(workout.run_type) ? workout.run_type : 'easy',
+    scheduled_date: workout.date,
+    target_distance_km: km,
+    target_pace: paceMidpoint(workout),
+    intensity: INTENSITIES.has(workout.intensity) ? workout.intensity : 'easy',
+    warmup_description: workout.warmup || '',
+    main_set_description: workout.mainSet || '',
+    cooldown_description: workout.cooldown || '',
+    description: workout.note || '',
+    coach_notes: ['Suggested by AI Coach.', coachNote].filter(Boolean).join(' '),
+    assigned_to: athleteEmail,
+    status: 'upcoming',
+  };
+  if (teamId) payload.team_id = teamId;
+  // Estimated duration from distance and the slow end of the easy pace is not needed; leave unset.
+  return payload;
+}
+
+// ---------------------------------------------------------------------------
+// Optional AI explanation — anonymized numeric input only
+// ---------------------------------------------------------------------------
+const ALLOWED_LLM_KEYS = ['vdot', 'pr_distance', 'pr_time_sec', 'vo2_max', 'avg_weekly_miles', 'readiness_score', 'sleep_hours', 'season_phase', 'experience_level', 'workout_summary'];
+const PR_KEYS = new Set(Object.keys(PR_DISTANCES));
+const PHASE_KEYS = new Set(Object.keys(SEASON_PHASES));
+const EXP_KEYS = new Set(Object.keys(EXPERIENCE_LEVELS));
+
+const numOrNull = (v, lo, hi) => {
+  const n = Number(v);
+  return v != null && v !== '' && Number.isFinite(n) && n >= lo && n <= hi ? Math.round(n * 10) / 10 : null;
+};
+
+/**
+ * Build the anonymized payload for the optional AI explanation.
+ * Only allow-listed keys survive, and every value is a bounded number or a
+ * fixed enum, except workout_summary which is rebuilt from engine fields.
+ */
+export function buildAnonymizedCoachData(input = {}) {
+  const out = {};
+  out.vdot = numOrNull(input.vdot, 15, 90);
+  out.pr_distance = PR_KEYS.has(normalizeDistanceKey(input.pr_distance)) ? normalizeDistanceKey(input.pr_distance) : null;
+  out.pr_time_sec = numOrNull(input.pr_time_sec, 60, 20000);
+  out.vo2_max = numOrNull(input.vo2_max, 20, 90);
+  out.avg_weekly_miles = numOrNull(input.avg_weekly_miles, 0, 200);
+  out.readiness_score = numOrNull(input.readiness_score, 0, 100);
+  out.sleep_hours = numOrNull(input.sleep_hours, 0, 24);
+  out.season_phase = PHASE_KEYS.has(input.season_phase) ? input.season_phase : null;
+  out.experience_level = EXP_KEYS.has(normalizeExperience(input.experience_level)) ? normalizeExperience(input.experience_level) : null;
+  const ws = input.workout && typeof input.workout === 'object' ? input.workout : null;
+  out.workout_summary = ws
+    ? [String(ws.title || '').replace(/[^A-Za-z0-9 +×x/–-]/g, '').slice(0, 60), ws.run_type && RUN_TYPES.has(ws.run_type) ? ws.run_type : '', ws.distanceKm ? (Math.round((ws.distanceKm / KM_PER_MI) * 10) / 10) + ' mi' : ''].filter(Boolean).join(', ')
+    : (typeof input.plan_summary === 'string' ? input.plan_summary.replace(/[^A-Za-z0-9 ,.%+–-]/g, '').slice(0, 160) : null);
+  for (const k of Object.keys(out)) if (!ALLOWED_LLM_KEYS.includes(k) || out[k] == null) delete out[k];
+  return out;
+}
+
+export function buildCoachExplanationPrompt(anon) {
+  return [
+    'You are helping a brand-new high school cross country coach who has never coached before.',
+    'Using ONLY this anonymized training data (JSON), write 3 short, plain-English sentences:',
+    '1) what this training is trying to accomplish, 2) one thing the coach should watch for, 3) one encouraging tip.',
+    'Do not invent athlete names, medical claims, or numbers that are not given. No markdown.',
+    JSON.stringify(anon),
+  ].join('\n');
+}
