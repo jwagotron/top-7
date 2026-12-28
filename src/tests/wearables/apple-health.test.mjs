@@ -186,8 +186,14 @@ test('coach consent filtering respects categories for apple_health records', () 
   assert.equal('avg_hr' in coachAct, false);
   assert.equal('max_hr' in coachAct, false);
 
-  // Workouts not shared -> null
-  assert.equal(filterActivityForCoach(act, { workouts: false, heart_rate: true }), null);
+  // Neither workouts nor HR shared -> null
+  assert.equal(filterActivityForCoach(act, { workouts: false, heart_rate: false }), null);
+
+  // Only HR shared -> distance/duration stripped, HR kept
+  const hrOnly = filterActivityForCoach(act, { workouts: false, heart_rate: true });
+  assert.ok(hrOnly);
+  assert.equal(hrOnly.avg_hr, 155);
+  assert.equal('distance_m' in hrOnly, false);
 
   // Detail HR stripped when heart_rate not shared
   const detail = normalizeAppleHealthActivityDetail({
