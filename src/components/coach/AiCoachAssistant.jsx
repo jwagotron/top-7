@@ -170,7 +170,7 @@ function WorkoutEditor({ draft, setDraft, units, showDate }) {
 function WorkoutCard({ w, units, assigned, mode = 'plan', onSave, onReset, edited }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(w);
-  const startEdit = () => { setDraft({ ...w }); setEditing(true); };
+  const startEdit = () => { setDraft(w.rest ? { ...w, kind: 'easy', run_type: 'easy', intensity: 'easy', title: '' } : { ...w }); setEditing(true); };
   const live = mode === 'single';
 
   if (w.rest && !editing) {
@@ -189,7 +189,6 @@ function WorkoutCard({ w, units, assigned, mode = 'plan', onSave, onReset, edite
   }
 
   const shown = live && editing ? draft : w;
-  const updateLive = (d) => { setDraft(d); };
 
   return (
     <div className="rounded-xl border border-border bg-card p-3 space-y-2">

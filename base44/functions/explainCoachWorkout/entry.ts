@@ -51,7 +51,12 @@ Deno.serve(async (req) => {
     const res = await base44.asServiceRole.integrations.Core.InvokeLLM({ prompt });
     const text = typeof res === 'string' ? res : (res?.explanation || res?.text || res?.output || '');
     if (!text) return Response.json({ error: 'Empty explanation' }, { status: 502 });
-    return Response.json({ explanation: String(text).slice(0, 1200) });
+    // Always return clean plain text: strip any HTML tags, escaped tags, or markdown bold.
+    let plain = String(text).slice(0, 1200);
+    for (let i = 0; i < 2; i++) plain = plain.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&nbsp;/gi, ' ');
+    plain = plain.replace(/<\/?[a-zA-Z][^>]*>/g, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/[ \t]{2,}/g, ' ').trim();
+    if (!plain) return Response.json({ error: 'Empty explanation' }, { status: 502 });
+    return Response.json({ explanation: plain });
   } catch (error) {
     console.error('[explainCoachWorkout] error:', error?.message);
     return Response.json({ error: 'Explanation unavailable' }, { status: 502 });
