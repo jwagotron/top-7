@@ -1449,6 +1449,57 @@ function finalizeRoundedPlan(plan, reference, { weeklyMileage, workoutIntensity,
     }
   }
 
+  // Optimize the rounded weeks together. Rounding an early week down can
+  // otherwise force every later build week down to satisfy the 10% ramp.
+  if (ph !== 'championship_taper' && targets.length > 1) {
+    const locked = new Set();
+    if (customPeakMi != null) {
+      const refPeak = Math.max(0, ...refTotals);
+      const customU = halfUnit(toUnits(mi(customPeakMi), units));
+      targets.forEach((t, wi) => {
+        if (Math.abs(refTotals[wi] - refPeak) < 0.001 &&
+            Math.abs(t - nearestTraining(wi, customU)) < DIST_EPS) locked.add(wi);
+      });
+    }
+    let paths = [{ values: [], cost: 0 }];
+    for (let wi = 0; wi < targets.length; wi++) {
+      const inf = info[wi];
+      const initial = targets[wi];
+      const originalU = toUnits(original[wi].totalKm, units);
+      const desiredU = Math.abs(totalOf(wi, initial) - originalU) <= 0.25 + DIST_EPS
+        ? originalU : totalOf(wi, initial);
+      const candidates = [initial];
+      if (inf.training.length && !locked.has(wi)) {
+        for (const delta of [-1, -0.5, 0.5, 1]) {
+          const c = initial + delta;
+          if (c >= inf.training.length * min && Math.abs(feasible(wi, c) - c) < DIST_EPS) candidates.push(c);
+        }
+      }
+      const nextPaths = [];
+      for (const c of candidates) {
+        let best = null;
+        for (const path of paths) {
+          let penalty = 0;
+          if (wi > 0) {
+            const prevTotal = totalOf(wi - 1, path.values[wi - 1]);
+            const curTotal = totalOf(wi, c);
+            if (prevTotal > 0 && curTotal > prevTotal * 1.10 + DIST_EPS) continue;
+            if (original[wi].totalKm < original[wi - 1].totalKm - 0.001 && curTotal >= prevTotal - DIST_EPS) penalty += 2;
+          }
+          const cost = path.cost + penalty + Math.pow(totalOf(wi, c) - desiredU, 2) + (c === initial ? 0 : 0.001);
+          if (!best || cost < best.cost) best = { values: [...path.values, c], cost };
+        }
+        if (best) nextPaths.push(best);
+      }
+      paths = nextPaths;
+      if (!paths.length) break;
+    }
+    if (paths.length) {
+      paths.sort((a, b) => a.cost - b.cost);
+      targets = paths[0].values;
+    }
+  }
+
   for (let wi = 1; wi < targets.length; wi++) {
     const prevTotal = totalOf(wi - 1, targets[wi - 1]);
     if (!info[wi].training.length || prevTotal <= 0) continue;
