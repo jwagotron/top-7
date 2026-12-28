@@ -22,6 +22,11 @@ import {
   completeGarminOAuth,
   disconnectGarmin,
 } from '@/lib/wearables/api';
+import {
+  isNativeIosAppleHealthAvailable,
+  connectAndSyncAppleHealth,
+  disconnectNativeAppleHealth,
+} from '@/lib/wearables/appleHealthBridge';
 import { WEARABLES_BACKEND_ENABLED, OPERATOR_NAME } from '@/lib/wearables/config';
 import { GOOGLE_LIMITED_USE } from '@/lib/wearables/consentText';
 import { displayName } from '@/lib/displayName';
@@ -49,6 +54,7 @@ export default function GarminConnect() {
   const [statusNotice, setStatusNotice] = useState('');
   const oauthHandledRef = useRef(false);
   const isCoach = user?.user_type === 'coach';
+  const appleHealthNativeAvailable = useMemo(() => isNativeIosAppleHealthAvailable(), []);
 
   const refreshStatus = useCallback(async () => {
     const s = await getMyWearableStatus();
@@ -183,6 +189,45 @@ export default function GarminConnect() {
     }
   };
 
+  const handleAppleHealthSync = async ({ incremental = false } = {}) => {
+    setBusyProvider('apple_health');
+    setStatusError('');
+    setStatusNotice('');
+    try {
+      const appleConn = connections.find((c) => c.provider === 'apple_health');
+      const sinceIso = incremental ? (appleConn?.sync_cursor || appleConn?.last_sync_at || null) : null;
+      const res = await connectAndSyncAppleHealth({ sinceIso, maxWorkouts: 30 });
+      await refreshStatus();
+      qc.invalidateQueries({ queryKey: ['activities'] });
+      qc.invalidateQueries({ queryKey: ['workouts'] });
+      const s = res?.stats || {};
+      const workoutTotal = (s.workoutsCreated || 0) + (s.workoutsUpdated || 0);
+      const metricTotal = (s.metricsCreated || 0) + (s.metricsUpdated || 0);
+      setStatusNotice(
+        `Apple Watch synced! Imported ${workoutTotal} workout${workoutTotal === 1 ? '' : 's'} and ${metricTotal} daily health summary${metricTotal === 1 ? '' : 'ies'}.`,
+      );
+    } catch (err) {
+      setStatusError(err?.message || 'Could not sync Apple Health data.');
+    } finally {
+      setBusyProvider(null);
+    }
+  };
+
+  const handleDisconnectAppleHealth = async () => {
+    setBusyProvider('apple_health');
+    setStatusError('');
+    setStatusNotice('');
+    try {
+      await disconnectNativeAppleHealth();
+      await refreshStatus();
+      setStatusNotice('Apple Watch (Apple Health) has been disconnected.');
+    } catch (err) {
+      setStatusError(err?.message || 'Could not disconnect Apple Health.');
+    } finally {
+      setBusyProvider(null);
+    }
+  };
+
   const handleImport = (data) => {
     base44.entities.Workout.create({ ...data }).then(() => qc.invalidateQueries({ queryKey: ['workouts'] }));
     setShowImport(false);
@@ -272,6 +317,10 @@ export default function GarminConnect() {
               connections={connections}
               onConnectGarmin={handleConnectGarmin}
               onDisconnectGarmin={handleDisconnectGarmin}
+              appleHealthNativeAvailable={appleHealthNativeAvailable}
+              onConnectAppleHealth={() => handleAppleHealthSync({ incremental: false })}
+              onSyncAppleHealth={() => handleAppleHealthSync({ incremental: true })}
+              onDisconnectAppleHealth={handleDisconnectAppleHealth}
               busyProvider={busyProvider}
             />
           </>

@@ -193,6 +193,8 @@ export default function ActivityDetail() {
   const sharing = data?.sharing || {};
 
   const samples = useMemo(() => (Array.isArray(detail?.samples) ? detail.samples : []), [detail]);
+  const isAppleHealth = activity?.provider === 'apple_health';
+  const providerLabel = isAppleHealth ? 'Apple Watch' : 'Garmin';
   const garminLaps = useMemo(() => normalizeGarminLapsForDisplay(detail?.laps || []), [detail]);
 
   const availableMetrics = useMemo(() => {
@@ -373,7 +375,7 @@ export default function ActivityDetail() {
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
-                {activity.title || 'Garmin Workout'}
+                {activity.title || `${providerLabel} Workout`}
               </h1>
               {activity.sport && (
                 <Badge variant="secondary" className="capitalize">
@@ -382,7 +384,7 @@ export default function ActivityDetail() {
               )}
               <Badge variant="outline" className="gap-1 capitalize">
                 <Watch className="w-3 h-3" />
-                {activity.device_name || activity.provider || 'Garmin'}
+                {activity.device_name || providerLabel}
               </Badge>
               {viewerRole === 'coach' && (
                 <Badge variant="outline" className="text-primary border-primary/40">
@@ -533,7 +535,7 @@ export default function ActivityDetail() {
               </CardTitle>
               <CardDescription>
                 {prevMetric?.date
-                  ? `Garmin recovery metrics leading into this workout (${prevMetric.date})`
+                  ? `${providerLabel} recovery metrics leading into this workout (${prevMetric.date})`
                   : 'Sleep, HRV, stress, Body Battery, and readiness heading into this workout'}
               </CardDescription>
             </div>
@@ -554,7 +556,9 @@ export default function ActivityDetail() {
                 <p className="text-xs mt-0.5">
                   {viewerRole === 'coach' && !sharing.sleep && !sharing.hrv && !sharing.readiness
                     ? 'The athlete has not enabled Sleep, HRV, or Readiness sharing with coaches.'
-                    : 'Garmin pushes daily sleep, HRV, stress, Body Battery, and resting HR automatically after each morning sync.'}
+                    : (isAppleHealth
+                      ? 'Apple Watch syncs daily sleep, HRV, and resting HR from Apple Health inside the Top 7 iPhone app.'
+                      : 'Garmin pushes daily sleep, HRV, stress, Body Battery, and resting HR automatically after each morning sync.')}
                 </p>
               </div>
             </div>
@@ -599,7 +603,7 @@ export default function ActivityDetail() {
               </div>
               {readiness && (
                 <p className="text-[11px] text-muted-foreground">
-                  Top 7 Readiness combines Garmin&apos;s native {readiness.inputs_used.map((k) => k.replace('_', ' ')).join(', ')}.
+                  Top 7 Readiness combines {providerLabel}&apos;s native {readiness.inputs_used.map((k) => k.replace('_', ' ')).join(', ')}.
                 </p>
               )}
             </div>
@@ -618,7 +622,7 @@ export default function ActivityDetail() {
               </CardTitle>
               <CardDescription>
                 {samples.length > 1
-                  ? 'Toggle any Garmin metric and break the workout into laps, mile/km/400m splits, or a custom interval.'
+                  ? `Toggle any ${providerLabel} metric and break the workout into laps, mile/km/400m splits, or a custom interval.`
                   : 'Detailed summary metrics for this activity'}
               </CardDescription>
             </div>
@@ -701,7 +705,7 @@ export default function ActivityDetail() {
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-2">
                   {[
-                    ...(garminLaps.length > 0 ? [{ key: 'laps', label: `Garmin Laps (${garminLaps.length})` }] : []),
+                    ...(garminLaps.length > 0 ? [{ key: 'laps', label: `${isAppleHealth ? 'Watch' : 'Garmin'} Laps (${garminLaps.length})` }] : []),
                     { key: 'mile', label: '1 Mile' },
                     { key: 'km', label: '1 km' },
                     { key: '400m', label: '400m' },
@@ -823,8 +827,9 @@ export default function ActivityDetail() {
               <div className="space-y-1">
                 <p className="font-medium text-foreground">Summary-only historical activity</p>
                 <p className="text-xs">
-                  Historical CSV imports include all Garmin summary running dynamics, weather, and coarse location.
-                  New live workouts synced automatically from Garmin include second-by-second interval charts and lap breakdowns.
+                  {isAppleHealth
+                    ? 'This Apple Watch workout includes summary running dynamics. Workouts synced with HealthKit time-series samples include interactive interval charts and lap breakdowns.'
+                    : 'Historical CSV imports include all Garmin summary running dynamics, weather, and coarse location. New live workouts synced automatically from Garmin include second-by-second interval charts and lap breakdowns.'}
                 </p>
                 {(activity.lap_count != null || activity.best_lap_sec != null) && (
                   <p className="text-xs text-foreground pt-1">
@@ -845,10 +850,10 @@ export default function ActivityDetail() {
           <CardHeader className="pb-3">
             <CardTitle className="text-base flex items-center gap-2">
               <ActivityIcon className="w-4 h-4 text-primary" />
-              Garmin Running Metrics &amp; Dynamics
+              {providerLabel} Running Metrics &amp; Dynamics
             </CardTitle>
             <CardDescription>
-              Full biomechanics, power, elevation, and pacing summary from Garmin
+              Full biomechanics, power, elevation, and pacing summary from {providerLabel}
             </CardDescription>
           </CardHeader>
           <CardContent>

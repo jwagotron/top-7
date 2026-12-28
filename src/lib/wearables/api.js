@@ -150,6 +150,24 @@ export async function disconnectGarmin() {
   return invoke('garminDisconnect');
 }
 
+/** Ingest non-GPS Apple Health workouts and daily metrics from the native Top 7 iOS app. */
+export async function ingestAppleHealth({ workouts = [], dailyMetrics = [], anchor, deviceModel } = {}) {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, stats: {} };
+  return invoke('ingestAppleHealth', {
+    action: 'sync',
+    workouts,
+    dailyMetrics,
+    ...(anchor ? { anchor } : {}),
+    ...(deviceModel ? { deviceModel } : {}),
+  });
+}
+
+/** Disconnect Apple Watch (Apple Health) sync for the signed-in athlete. */
+export async function disconnectAppleHealth() {
+  if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW };
+  return invoke('ingestAppleHealth', { action: 'disconnect' });
+}
+
 /** Coach view: consented team activities synced from wearables (no GPS). */
 export async function getTeamSyncedActivities({ teamId, athleteEmails = [], from, to }) {
   if (!WEARABLES_BACKEND_ENABLED) return { ...PREVIEW, activities: [] };
