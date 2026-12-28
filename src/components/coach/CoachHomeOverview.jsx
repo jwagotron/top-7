@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
 import {
   CalendarDays, CheckCircle2, ChevronRight, MapPin, Users, Plus,
-  AlertTriangle, Activity, Heart, Clock,
+  AlertTriangle, Activity, Heart, Clock, Sparkles,
 } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { Badge } from '@/components/ui/badge';
@@ -55,6 +55,7 @@ export default function CoachHomeOverview({
   onAssign,
   onViewDate,
   onEditWorkout,
+  onOpenAiCoach,
 }) {
   const navigate = useNavigate();
   const { units, toDisplay, label } = useUnits();
@@ -162,6 +163,23 @@ export default function CoachHomeOverview({
           <Kpi icon={AlertTriangle} tone={adherence.missed ? 'destructive' : 'primary'} value={adherence.missed} label="Not completed (due)" sub="Scheduled earlier this week" />
         </div>
       </div>
+
+      {onOpenAiCoach && (
+        <button
+          type="button"
+          onClick={onOpenAiCoach}
+          className="w-full flex items-center gap-3 rounded-2xl border border-primary/25 bg-primary/5 hover:bg-primary/10 p-3 text-left transition-colors"
+        >
+          <div className="w-9 h-9 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0">
+            <Sparkles className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-bold">Not sure what to assign? Try AI Coach</p>
+            <p className="text-xs text-muted-foreground">Get workouts and training plans built from each athlete's personal bests and Garmin data, explained in plain English.</p>
+          </div>
+          <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+        </button>
+      )}
 
       <div className="grid lg:grid-cols-2 gap-4">
         {/* Upcoming team workouts */}
