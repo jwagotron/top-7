@@ -76,6 +76,9 @@ const GENERIC_NON_PLACES = new Set([
   'anaerobic',
   'untitled',
   'garmin',
+  'apple',
+  'apple watch',
+  'watch',
   'activity',
   'session',
   'training',
@@ -229,23 +232,36 @@ export async function fetchHistoricalWeatherForPlace({
 }
 
 /**
- * Compute a clearly labeled "Top 7 Readiness" score (0-100) from Garmin's native
- * previous-night health metrics (sleep score, HRV, stress, Body Battery, resting HR).
+ * Compute a clearly labeled "Top 7 Readiness" score (0-100) from previous-night
+ * wearable health metrics (sleep score or sleep duration, HRV, resting HR, and
+ * when available from Garmin, stress and Body Battery).
  */
 export function computeReadinessSummary(metric) {
   if (!metric || typeof metric !== 'object') return null;
   const parts = [];
   const inputsUsed = [];
 
-  if (Number.isFinite(Number(metric.sleep_score))) {
+  if (metric.sleep_score != null && metric.sleep_score !== '' && Number.isFinite(Number(metric.sleep_score))) {
     parts.push({ val: Math.max(0, Math.min(100, Number(metric.sleep_score))), weight: 0.35 });
     inputsUsed.push('sleep_score');
+  } else {
+    const sleepSec = metric.sleep_seconds != null && Number.isFinite(Number(metric.sleep_seconds))
+      ? Number(metric.sleep_seconds)
+      : (metric.sleep_duration_min != null && Number.isFinite(Number(metric.sleep_duration_min))
+        ? Number(metric.sleep_duration_min) * 60
+        : null);
+    if (sleepSec != null && sleepSec > 0) {
+      const sleepMin = sleepSec / 60;
+      const sleepNorm = Math.max(20, Math.min(100, Math.round((sleepMin / 480) * 95)));
+      parts.push({ val: sleepNorm, weight: 0.35 });
+      inputsUsed.push('sleep_duration');
+    }
   }
-  if (Number.isFinite(Number(metric.body_battery))) {
+  if (metric.body_battery != null && metric.body_battery !== '' && Number.isFinite(Number(metric.body_battery))) {
     parts.push({ val: Math.max(0, Math.min(100, Number(metric.body_battery))), weight: 0.25 });
     inputsUsed.push('body_battery');
   }
-  if (Number.isFinite(Number(metric.stress_score))) {
+  if (metric.stress_score != null && metric.stress_score !== '' && Number.isFinite(Number(metric.stress_score))) {
     parts.push({ val: Math.max(0, Math.min(100, 100 - Number(metric.stress_score))), weight: 0.20 });
     inputsUsed.push('stress_score');
   }
@@ -269,3 +285,5 @@ export function computeReadinessSummary(metric) {
     inputs_used: inputsUsed,
   };
 }
+
+export const computeTop7Readiness = computeReadinessSummary;
