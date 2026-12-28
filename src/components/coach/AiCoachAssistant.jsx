@@ -111,18 +111,21 @@ function FilterPill({ active, onClick, children, label }) {
   );
 }
 
-function LevelFilter({ label, value, onChange, hints }) {
+const INTENSITY_OPTIONS = [['lower', 'Lower'], ['standard', 'Standard'], ['higher', 'Higher']];
+const MILEAGE_OPTIONS = [['very_low', 'Very Low'], ['low', 'Low'], ['standard', 'Standard'], ['high', 'High'], ['very_high', 'Very High']];
+
+function LevelFilter({ label, value, onChange, hints, options = INTENSITY_OPTIONS, disabled = false }) {
   return (
     <div role="group" aria-label={label}>
       <p className="text-xs font-semibold mb-1.5">{label}</p>
       <div className="flex flex-wrap gap-1.5">
-        {[['lower', 'Lower'], ['standard', 'Standard'], ['higher', 'Higher']].map(([key, name]) => (
-          <FilterPill key={key} active={value === key} onClick={() => onChange(key)} label={label + ': ' + name}>
+        {options.map(([key, name]) => (
+          <FilterPill key={key} active={!disabled && value === key} onClick={() => { if (!disabled) onChange(key); }} label={label + ': ' + name}>
             {name}{key === 'standard' ? ' (default)' : ''}
           </FilterPill>
         ))}
       </div>
-      <p className="text-[11px] text-muted-foreground mt-1">{hints[value]}</p>
+      <p className="text-[11px] text-muted-foreground mt-1">{disabled ? 'Using the custom target below instead of a preset.' : hints[value]}</p>
     </div>
   );
 }
@@ -314,6 +317,8 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
   const [singleIntensity, setSingleIntensity] = useState('standard');
   const [weeklyMileage, setWeeklyMileage] = useState('standard');
   const [planIntensity, setPlanIntensity] = useState('standard');
+  const [singleTarget, setSingleTarget] = useState('');
+  const [planTarget, setPlanTarget] = useState('');
   const [singleOriginal, setSingleOriginal] = useState(null);
   const [singleEdited, setSingleEdited] = useState(false);
 
@@ -426,6 +431,7 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
       const res = suggestWorkout({
         fitness, units, focus, date: workoutDate, experience, phase, context, recentPlanned: athletePlanned,
         excludedTypes, excludedDays, volume: singleVolume, intensity: singleIntensity,
+        targetDistance: singleTarget.trim() === '' ? null : Number(singleTarget),
       });
       setSingle(res);
       setSingleOriginal(res ? JSON.parse(JSON.stringify(res.workout)) : null);
@@ -436,6 +442,10 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
         fitness, units, weeks: Number(weeks), phase, experience, daysPerWeek: Number(daysPerWeek),
         raceDay, startDate, context, excludedDays, excludedTypes,
         weeklyMileage, workoutIntensity: planIntensity,
+        // The custom peak is typed in the coach's units; the engine works in miles.
+        targetWeeklyMiles: planTarget.trim() === '' || !(Number(planTarget) > 0)
+          ? null
+          : (units === 'km' ? Number(planTarget) / KM_PER_MI : Number(planTarget)),
       });
       setPlan(res);
       setSingle(null);
