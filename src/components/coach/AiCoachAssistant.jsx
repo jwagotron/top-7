@@ -44,6 +44,17 @@ const KIND_DOT = {
   hill_repeats: 'bg-orange-600', shakeout: 'bg-violet-400', race: 'bg-red-500',
 };
 
+// Plain-English fallback used only if the AI explanation service is unavailable,
+// so a new coach always gets a readable explanation.
+function localCoachExplanation(a = {}) {
+  const what = a.workout_summary ? 'This session (' + a.workout_summary + ')' : 'This plan';
+  const fit = a.vdot ? ' It is based on a fitness score (VDOT) of about ' + a.vdot + '.' : '';
+  const watch = (a.readiness_score != null && a.readiness_score < 50) || (a.sleep_hours != null && a.sleep_hours < 6)
+    ? 'Recovery looks low, so keep the effort easy and let the athlete recover.'
+    : 'Watch that easy days stay truly easy and conversational, so the athlete is fresh for the harder days.';
+  return what + ' is designed to build fitness gradually without overloading the athlete.' + fit + ' ' + watch + ' You do not need to be an expert: follow the paces shown, and adjust if the athlete looks unusually tired.';
+}
+
 function StepHeader({ n, title, sub }) {
   return (
     <div className="flex items-start gap-3 mb-3">
@@ -315,7 +326,6 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
   };
 
   const explainWithAi = async () => {
-    const core = base44?.integrations?.Core;
     const workout = single?.workout || null;
     const anon = buildAnonymizedCoachData({
       vdot: fitness?.vdot,
@@ -330,17 +340,15 @@ export default function AiCoachAssistant({ teamId, athletes = [], plannedWorkout
       workout,
       plan_summary: plan ? plan.weeks.length + ' week plan, ' + plan.daysPerWeek + ' days per week' : null,
     });
-    if (!core || typeof core.InvokeLLM !== 'function') {
-      setAiText('AI explanations are not available right now. The plain-English notes above already explain this suggestion.');
-      return;
-    }
     setAiLoading(true);
     try {
-      const res = await core.InvokeLLM({ prompt: buildCoachExplanationPrompt(anon) });
-      const text = typeof res === 'string' ? res : (res?.explanation || res?.text || '');
-      setAiText(text ? String(text).slice(0, 1200) : 'AI explanations are not available right now. The plain-English notes above already explain this suggestion.');
+      // InvokeLLM is blocked from direct browser calls, so go through a backend function.
+      const res = await base44.functions.invoke('explainCoachWorkout', { data: anon });
+      const payload = res?.data ?? res;
+      const text = typeof payload === 'string' ? payload : (payload?.explanation || '');
+      setAiText(text ? String(text).slice(0, 1200) : localCoachExplanation(anon));
     } catch (_e) {
-      setAiText('AI explanations are not available right now. The plain-English notes above already explain this suggestion.');
+      setAiText(localCoachExplanation(anon));
     } finally {
       setAiLoading(false);
     }
