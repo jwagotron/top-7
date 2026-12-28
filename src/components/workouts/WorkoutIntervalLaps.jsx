@@ -62,7 +62,6 @@ export default function WorkoutIntervalLaps({
 
   useEffect(() => {
     onSelectSplit?.(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
   const customDistanceM = customDistanceToMeters(customDist, customDistUnit);
