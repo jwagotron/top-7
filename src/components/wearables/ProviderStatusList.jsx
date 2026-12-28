@@ -24,8 +24,8 @@ export const PROVIDERS = [
   {
     key: 'apple_health',
     name: 'Apple Watch (Apple Health)',
-    status: 'Planned',
-    detail: 'Needs the Top 7 iPhone app, which is not in the App Store yet.',
+    status: 'iOS App (TestFlight)',
+    detail: 'Apple Watch syncs directly inside the Top 7 iPhone app (workouts, running dynamics, sleep, HRV, resting HR). GPS location and routes are never collected.',
   },
   {
     key: 'health_connect',
@@ -64,11 +64,17 @@ export default function ProviderStatusList({
   connections = [],
   onConnectGarmin,
   onDisconnectGarmin,
+  appleHealthNativeAvailable = false,
+  onConnectAppleHealth,
+  onSyncAppleHealth,
+  onDisconnectAppleHealth,
   busyProvider = null,
 }) {
   const blockedReason = gate && !gate.allowed ? REASONS[gate.reason] : null;
   const garminConn = connections.find((c) => c.provider === 'garmin');
   const garminConnected = garminConn?.status === 'connected';
+  const appleConn = connections.find((c) => c.provider === 'apple_health');
+  const appleConnected = appleConn?.status === 'connected';
   const isBase44Wrapper =
     typeof window !== 'undefined' && window.location?.hostname === 'top-7.base44.app';
 
@@ -131,6 +137,72 @@ export default function ProviderStatusList({
                       onClick={() => onConnectGarmin?.()}
                     >
                       {isBusy ? 'Redirecting…' : 'Connect Garmin'}
+                    </Button>
+                  )}
+                </li>
+              );
+            }
+            if (p.key === 'apple_health' && WEARABLES_BACKEND_ENABLED) {
+              const isBusy = busyProvider === 'apple_health';
+              const lastSync = formatLastSync(appleConn?.last_sync_at);
+              return (
+                <li key={p.key} className="py-3 flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-medium text-sm">{p.name}</span>
+                      {appleConnected ? (
+                        <Badge className="text-[10px] bg-emerald-600 text-white hover:bg-emerald-600 gap-1">
+                          <CheckCircle2 className="w-3 h-3" /> Connected
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px]">
+                          {appleHealthNativeAvailable ? 'Ready on iPhone' : p.status}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {appleHealthNativeAvailable
+                        ? 'Sync Apple Watch workouts, running dynamics, sleep, HRV, and resting HR from Apple Health. GPS location and routes are never collected.'
+                        : p.detail}
+                    </p>
+                    {appleConnected && lastSync && (
+                      <p className="text-[11px] text-muted-foreground mt-1">Last sync: {lastSync}</p>
+                    )}
+                  </div>
+                  {appleHealthNativeAvailable ? (
+                    appleConnected ? (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          size="sm"
+                          variant="default"
+                          disabled={!gate?.allowed || isBusy}
+                          onClick={() => onSyncAppleHealth?.()}
+                        >
+                          {isBusy ? 'Syncing…' : 'Sync Now'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isBusy}
+                          onClick={() => onDisconnectAppleHealth?.()}
+                        >
+                          Disconnect
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant={gate?.allowed ? 'default' : 'outline'}
+                        disabled={!gate?.allowed || isBusy}
+                        title={!gate?.allowed ? (blockedReason || 'Complete consent first') : 'Connect Apple Health on this iPhone'}
+                        onClick={() => onConnectAppleHealth?.()}
+                      >
+                        {isBusy ? 'Connecting…' : 'Connect Apple Watch'}
+                      </Button>
+                    )
+                  ) : (
+                    <Button size="sm" variant="outline" disabled title="Open Top 7 on iPhone (TestFlight) to sync Apple Watch">
+                      iOS App Only
                     </Button>
                   )}
                 </li>
