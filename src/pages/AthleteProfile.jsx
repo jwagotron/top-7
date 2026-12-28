@@ -21,6 +21,7 @@ import {
 import RaceGoalForm from '@/components/athlete/RaceGoalForm';
 import CoachNoteForm from '@/components/athlete/CoachNoteForm';
 import AthleteRecordsCard from '@/components/athlete/AthleteRecordsCard';
+import AthleteSyncedActivities from '@/components/athlete/AthleteSyncedActivities';
 import { parseDateOnly } from '@/lib/dateUtils';
 import { useAuth } from '@/lib/AuthContext';
 import { cn } from '@/lib/utils';
@@ -569,6 +570,9 @@ export default function AthleteProfile() {
                 </Card>
               );
             })}
+            {!viewingSelf && feedbackTeamId && (
+              <AthleteSyncedActivities teamId={feedbackTeamId} athleteEmail={athleteEmail} />
+            )}
           </TabsContent>
 
           {/* Volume tab */}
