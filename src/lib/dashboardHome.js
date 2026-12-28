@@ -85,7 +85,6 @@ export function dedupeCompletedItems(items, activities = []) {
     acts.filter(a => !a.sport || a.sport === 'run' || a.sport === 'running')
       .map(a => activityLocalDate(a)).filter(Boolean)
   );
-  const manualById = new Map(list.filter(i => i && !i._fromActivity && !i._fromCompletion).map(i => [i.id, i]));
 
   return list.filter(item => {
     if (!item) return false;
@@ -97,9 +96,6 @@ export function dedupeCompletedItems(items, activities = []) {
     }
     if (!item._fromActivity && item.planned_workout_id && actPlannedIds.has(item.planned_workout_id)) return false;
     return true;
-  }).map(item => {
-    void manualById;
-    return item;
   });
 }
 
@@ -236,11 +232,9 @@ export function missedAssignments(plannedWorkouts, completions = [], { today = n
   const todayStr = toLocalDateStr(today);
   const from = addDaysStr(todayStr, -lookbackDays);
   const doneIds = new Set((completions || []).filter(c => c.status === 'completed').map(c => c.planned_workout_id));
-  const skippedIds = new Set((completions || []).filter(c => c.status === 'skipped').map(c => c.planned_workout_id));
   return (plannedWorkouts || []).filter(w => {
     const d = w && dateOnly(w.scheduled_date);
-    return d && d >= from && d < todayStr && !doneIds.has(w.id) && w.status !== 'completed' && !skippedIds.has(w.id) === false ? false
-      : d && d >= from && d < todayStr && !doneIds.has(w.id) && w.status !== 'completed';
+    return d && d >= from && d < todayStr && !doneIds.has(w.id) && w.status !== 'completed';
   });
 }
 
