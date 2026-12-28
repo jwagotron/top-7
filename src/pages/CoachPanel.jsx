@@ -1,6 +1,7 @@
 import React, { useCallback, useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
+import { useLocation } from 'react-router-dom';
 import { useAuth } from '@/lib/AuthContext';
 import { useRole } from '@/lib/RoleContext';
 import TopBar from '@/components/layout/TopBar';
@@ -19,7 +20,8 @@ import AthleteGroupManager from '@/components/coach/AthleteGroupManager';
 import AthleteFeedbackList from '@/components/coach/AthleteFeedbackList';
 import SyncedWearablesPanel from '@/components/coach/SyncedWearablesPanel';
 import CoachHomeOverview from '@/components/coach/CoachHomeOverview';
-import { Plus, Users, Calendar, CheckCircle2, TrendingUp, MessageSquare, Watch } from 'lucide-react';
+import AiCoachAssistant from '@/components/coach/AiCoachAssistant';
+import { Plus, Users, Calendar, CheckCircle2, TrendingUp, MessageSquare, Watch, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUnits } from '@/hooks/useUnits';
 import usePullToRefresh from '@/hooks/usePullToRefresh';
@@ -42,7 +44,13 @@ export default function CoachPanel() {
   const [athleteFilter, setAthleteFilter] = useState('all');
   const [showCreateTeam, setShowCreateTeam] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
-  const [activeTab, setActiveTab] = useState('workouts');
+  const location = useLocation();
+  const wantsAiCoach = () => location.pathname.startsWith('/coach/ai') || new URLSearchParams(location.search).get('tab') === 'ai';
+  const [activeTab, setActiveTab] = useState(() => (wantsAiCoach() ? 'ai' : 'workouts'));
+  useEffect(() => {
+    if (wantsAiCoach()) setActiveTab('ai');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname, location.search]);
 
   // Fetch coach's teams — always fresh, no stale cache
   // RLS on Team entity allows reads where coach_email == user.email
@@ -313,10 +321,17 @@ export default function CoachPanel() {
                   document.getElementById('coach-calendar')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }}
                 onEditWorkout={(w) => setEditingWorkout(w)}
+                onOpenAiCoach={() => {
+                  setActiveTab('ai');
+                  setTimeout(() => document.getElementById('coach-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+                }}
               />
 
-              <Tabs value={activeTab} onValueChange={setActiveTab}>
-                <TabsList>
+              <Tabs value={activeTab} onValueChange={setActiveTab} id="coach-tabs">
+                <TabsList className="flex w-full sm:w-auto justify-start overflow-x-auto h-auto flex-nowrap">
+                  <TabsTrigger value="ai" className="text-xs px-3 gap-1 data-[state=active]:text-primary">
+                    <Sparkles className="w-3.5 h-3.5" /> AI Coach
+                  </TabsTrigger>
                   <TabsTrigger value="workouts" className="text-xs px-3">Workouts</TabsTrigger>
                   <TabsTrigger value="athletes" className="text-xs px-3">
                     Athletes {nonCoachMembers.filter(m => m.status === 'pending').length > 0 && <Badge className="ml-1 h-4 px-1 text-[10px]">{nonCoachMembers.filter(m => m.status === 'pending').length}</Badge>}
@@ -328,6 +343,15 @@ export default function CoachPanel() {
                     <Watch className="w-3.5 h-3.5" /> Synced Data
                   </TabsTrigger>
                 </TabsList>
+
+              {/* AI COACH TAB */}
+              <TabsContent value="ai" className="mt-0">
+                <AiCoachAssistant
+                  teamId={effectiveTeamId}
+                  athletes={normalizedAthletes}
+                  plannedWorkouts={plannedWorkouts}
+                />
+              </TabsContent>
 
               {/* WORKOUTS TAB */}
               <TabsContent value="workouts" className="space-y-4 mt-0">
