@@ -365,10 +365,17 @@ export function distLabel(km, units, kind = null) {
   const r = kind === 'race' ? Math.round(Number((v * 10).toFixed(8))) / 10 : halfUnit(v);
   return String(r === 0 ? 0 : r) + ' ' + (units === 'km' ? 'km' : 'mi');
 }
-function roundDist(km, units) {
+function legacyRoundDist(km, units) {
+  // Preserve the original plan shape internally; final output is rounded to 0.5.
+  const v = units === 'km' ? km : km / KM_PER_MI;
+  const r = Math.round(v * 4) / 4;
+  return units === 'km' ? r : r * KM_PER_MI;
+}
+function roundHalfDist(km, units) {
   // Round to nearest 0.5 of the display unit for clean prescriptions.
   return fromUnits(halfUnit(toUnits(km, units)), units);
 }
+const roundDist = roundHalfDist;
 export function roundTrainingDistance(km, units = 'mi') {
   return fromUnits(Math.max(minRunUnits(units), halfUnit(toUnits(km, units))), units);
 }
@@ -382,10 +389,12 @@ function paceText(zones, key) {
  * Build one structured workout.
  * kind: easy | recovery | long_run | tempo | interval | hill_repeats | fartlek | strides | shakeout | race | rest
  */
-export function buildWorkout({ kind, date, zones, units = 'mi', experience = 'intermediate', weeklyKm = null, phase = 'early_build', easyKm = null }) {
+export function buildWorkout({ kind, date, zones, units = 'mi', experience = 'intermediate', weeklyKm = null, phase = 'early_build', easyKm = null, internal = false }) {
   const exp = normalizeExperience(experience);
+  const roundDist = internal ? legacyRoundDist : roundHalfDist;
   const baseEasyKm = easyKm != null ? easyKm : (weeklyKm ? weeklyKm * 0.16 : mi(exp === 'beginner' ? 2.5 : exp === 'varsity' ? 5 : 3.5));
-  const easyDist = roundTrainingDistance(Math.max(mi(exp === 'beginner' ? 1.5 : 2), roundDist(baseEasyKm, units)), units);
+  const rawEasyDist = Math.max(mi(exp === 'beginner' ? 1.5 : 2), roundDist(baseEasyKm, units));
+  const easyDist = internal ? rawEasyDist : roundTrainingDistance(rawEasyDist, units);
   const w = { date, kind, sport: 'run' };
   const zEasy = paceText(zones, 'easy');
   const zSteady = paceText(zones, 'steady');
@@ -555,7 +564,6 @@ function pctText(factor) {
   const pct = Math.round(Math.abs(factor - 1) * 100);
   return (factor < 1 ? '-' : '+') + pct + '%';
 }
-function fmtMi(n) { return (Math.round(n * 10) / 10).toString(); }
 
 function adjustedPace(zones, key, intensity, units) {
   const z = zoneOf(zones, key);
@@ -1186,22 +1194,22 @@ function buildBaseTrainingPlan({
     const built = [];
     for (let d = 0; d < 7; d++) {
       const date = addDays(weekStart, d);
-      built.push(buildWorkout({ kind: slots[d], date, zones, units, experience: exp, weeklyKm, phase: ph }));
+      built.push(buildWorkout({ kind: slots[d], date, zones, units, experience: exp, weeklyKm, phase: ph, internal: true }));
     }
     const sumKm = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
     if (sumKm > 0) {
       const scale = weeklyKm / sumKm;
       for (const b of built) {
-        if (b.distanceKm > 0 && b.kind !== 'race') b.distanceKm = Math.max(mi(1), roundDist(b.distanceKm * scale, units));
+        if (b.distanceKm > 0 && b.kind !== 'race') b.distanceKm = Math.max(mi(1), legacyRoundDist(b.distanceKm * scale, units));
       }
       // Enforce long-run cap at 25% of weekly volume.
       const total = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
       for (const b of built) {
         if (b.kind === 'long_run' && b.distanceKm > total * 0.25 + 0.01) {
           const excess = b.distanceKm - total * 0.25;
-          b.distanceKm = roundDist(total * 0.25, units);
+          b.distanceKm = legacyRoundDist(total * 0.25, units);
           const easyDays = built.filter(x => x.kind === 'easy' || x.kind === 'strides' || x.kind === 'recovery');
-          if (easyDays.length) easyDays[0].distanceKm = roundDist(easyDays[0].distanceKm + excess / easyDays.length * easyDays.length, units);
+          if (easyDays.length) easyDays[0].distanceKm = legacyRoundDist(easyDays[0].distanceKm + excess / easyDays.length * easyDays.length, units);
         }
       }
     }
@@ -1267,6 +1275,302 @@ function buildBaseTrainingPlan({
 }
 
 
+/** Distribute a week's mileage across its training days in half-unit steps. */
+function finalizeRoundedPlan(plan, reference, { weeklyMileage, workoutIntensity, customPeakMi }) {
+  const { units, experience: exp, phase: ph, zones } = plan;
+  const adjusted = !(weeklyMileage === 'standard' && workoutIntensity === 'standard' && customPeakMi == null);
+  const skipTypes = new Set(plan.excludedTypes || []);
+  const min = minRunUnits(units);
+  const dayCapU = toUnits(mi(SINGLE_DAY_CAP_MI[exp]), units);
+  const weekCapU = toUnits(mi(HS_WEEKLY_CAP_MI[exp]), units);
+
+  // Snapshot first: the standard-intensity adjusted plan may share its reference.
+  const refTotals = reference.weeks.map(w => w.totalKm);
+  const original = plan.weeks.map(w => ({
+    totalKm: w.totalKm,
+    days: w.days.map(d => ({ ...d })),
+  }));
+
+  const info = original.map((w, wi) => {
+    const days = w.days;
+    const training = days.map((d, i) => i).filter(i => !days[i].rest && days[i].kind !== 'race');
+    const fixedKm = days.reduce((a, d) => a + (!d.rest && d.kind === 'race' ? d.distanceKm || 0 : 0), 0);
+    const fixed = toUnits(fixedKm, units);
+    const races = days.filter(d => !d.rest && d.kind === 'race').length;
+    return { days, training, fixedKm, fixed, races, ref: toUnits(refTotals[wi], units) };
+  });
+
+  const maxForDay = (wi, i, totalU) => {
+    const inf = info[wi];
+    const d = inf.days[i];
+    let max = floorHalf(dayCapU);
+    const origU = toUnits(d.distanceKm, units);
+    if (!adjusted && origU > dayCapU + DIST_EPS) max = Math.max(max, halfUnit(origU));
+    if (d.kind === 'long_run' && inf.training.length + inf.races > 1) {
+      const quarter = floorHalf(totalU * 0.25);
+      const allowed = floorHalf(totalU * 0.27);
+      max = Math.min(max, quarter >= min ? quarter : allowed);
+    }
+    return max;
+  };
+
+  // Largest training sum (in half units) that keeps the week at or below limitU.
+  const floorTraining = (wi, limitU) => floorHalf(limitU - info[wi].fixed);
+  const nearestTraining = (wi, totalU) => halfUnit(totalU - info[wi].fixed);
+
+  const weeklyLimit = (wi) => {
+    const inf = info[wi];
+    let limit = Infinity;
+    if (adjusted) {
+      limit = weekCapU;
+      // Preserve an existing standard baseline that was already above the cap.
+      if (inf.ref > weekCapU + DIST_EPS) limit = Math.max(limit, inf.ref);
+    } else if (inf.ref <= weekCapU + DIST_EPS) {
+      limit = weekCapU;
+    }
+    if (adjusted && plan.guardrail && plan.guardrail.lowRecovery) {
+      const standardTraining = nearestTraining(wi, inf.ref);
+      limit = Math.min(limit, Math.max(standardTraining + inf.fixed, 0));
+      // Low recovery must never exceed the rounded standard week.
+      if (inf.ref > weekCapU + DIST_EPS) limit = Math.min(limit, standardTraining + inf.fixed);
+    }
+    return limit;
+  };
+
+  const capacity = (wi, trainingU) => {
+    const inf = info[wi];
+    const totalU = trainingU + inf.fixed;
+    let cap = 0;
+    for (const i of inf.training) cap += Math.max(0, maxForDay(wi, i, totalU));
+    return cap;
+  };
+
+  // Fit a requested training sum to the days available.
+  const feasible = (wi, trainingU) => {
+    const inf = info[wi];
+    if (!inf.training.length) return 0;
+    let t = Math.max(inf.training.length * min, trainingU);
+    const lim = weeklyLimit(wi);
+    if (Number.isFinite(lim)) t = Math.min(t, floorTraining(wi, lim));
+
+    // Make sure a long run can satisfy its share of the week.
+    const hasLong = inf.training.some(i => inf.days[i].kind === 'long_run');
+    if (hasLong && inf.training.length + inf.races > 1) {
+      let guardN = 0;
+      while (guardN++ < 200) {
+        const longIdx = inf.training.find(i => inf.days[i].kind === 'long_run');
+        if (maxForDay(wi, longIdx, t + inf.fixed) >= min) break;
+        const next = t + 0.5;
+        if (Number.isFinite(lim) && next > floorTraining(wi, lim) + DIST_EPS) break;
+        t = next;
+      }
+    }
+
+    let guardN = 0;
+    while (t > inf.training.length * min && capacity(wi, t) + DIST_EPS < t && guardN++ < 400) {
+      // Allow the long run to use up to 27% before dropping weekly mileage.
+      let extended = 0;
+      for (const i of inf.training) {
+        const d = inf.days[i];
+        let m = maxForDay(wi, i, t + inf.fixed);
+        if (d.kind === 'long_run' && inf.training.length + inf.races > 1) {
+          const dayMax = floorHalf(dayCapU);
+          m = Math.min(Math.max(dayMax, !adjusted ? toUnits(d.distanceKm, units) : 0), floorHalf((t + inf.fixed) * 0.27));
+          m = floorHalf(m);
+        }
+        extended += Math.max(0, m);
+      }
+      if (extended + DIST_EPS >= t) break;
+      t -= 0.5;
+    }
+    return t;
+  };
+
+  const totalOf = (wi, t) => t + info[wi].fixed;
+
+  let targets = plan.weeks.map((w, wi) => {
+    const inf = info[wi];
+    if (!inf.training.length) return 0;
+    return nearestTraining(wi, toUnits(original[wi].totalKm, units));
+  });
+
+  // Keep the five preset levels distinct after rounding.
+  if (customPeakMi == null) {
+    const currentIdx = MILEAGE_LEVELS.indexOf(weeklyMileage);
+    plan.weeks.forEach((w, wi) => {
+      const inf = info[wi];
+      if (!inf.training.length) return;
+      const levels = MILEAGE_LEVELS.map(level => {
+        let d = inf.ref * PLAN_MILEAGE_FACTORS[level];
+        if (level !== 'standard' && d > weekCapU && d > inf.ref) d = Math.max(inf.ref, weekCapU);
+        return nearestTraining(wi, d);
+      });
+      // Anchor on the standard week.
+      for (let i = 1; i >= 0; i--) {
+        if (levels[i] >= levels[i + 1]) levels[i] = levels[i + 1] - 0.5;
+      }
+      for (let i = 3; i < levels.length; i++) {
+        if (levels[i] <= levels[i - 1]) levels[i] = levels[i - 1] + 0.5;
+      }
+      const lowRecovery = plan.guardrail && plan.guardrail.lowRecovery;
+      if (!(lowRecovery && currentIdx > 2)) {
+        // Only use the separated value when the existing plan was not already
+        // limited by daily capacity or progression.
+        const natural = nearestTraining(wi, (() => {
+          let d = inf.ref * PLAN_MILEAGE_FACTORS[weeklyMileage];
+          if (weeklyMileage !== 'standard' && d > weekCapU && d > inf.ref) d = Math.max(inf.ref, weekCapU);
+          return d;
+        })());
+        if (Math.abs(targets[wi] - natural) <= 0.5 + DIST_EPS && levels[currentIdx] !== natural) {
+          targets[wi] = levels[currentIdx];
+        }
+      }
+    });
+  }
+
+  // Put custom peak weeks exactly on the coach's rounded target when reachable.
+  if (customPeakMi != null) {
+    const customU = halfUnit(toUnits(mi(customPeakMi), units));
+    const refPeak = Math.max(0, ...refTotals);
+    plan.weeks.forEach((w, wi) => {
+      if (!info[wi].training.length) return;
+      if (Math.abs(refTotals[wi] - refPeak) < 0.001) {
+        const actualU = toUnits(original[wi].totalKm, units);
+        const requestedU = toUnits(mi(customPeakMi), units);
+        if (Math.abs(actualU - requestedU) <= 0.6) targets[wi] = nearestTraining(wi, customU);
+      }
+    });
+  }
+
+  targets = targets.map((t, wi) => feasible(wi, t));
+
+  // For a custom peak, raise earlier build weeks if needed so the peak remains
+  // reachable without exceeding the 10% weekly progression limit.
+  if (customPeakMi != null && ph !== 'championship_taper') {
+    for (let wi = targets.length - 1; wi > 0; wi--) {
+      const prev = wi - 1;
+      if (!info[prev].training.length || !info[wi].training.length) continue;
+      let guardN = 0;
+      while (totalOf(wi, targets[wi]) > totalOf(prev, targets[prev]) * 1.10 + DIST_EPS && guardN++ < 400) {
+        const next = feasible(prev, targets[prev] + 0.5);
+        if (next <= targets[prev]) break;
+        targets[prev] = next;
+      }
+    }
+  }
+
+  for (let wi = 1; wi < targets.length; wi++) {
+    const prevTotal = totalOf(wi - 1, targets[wi - 1]);
+    if (!info[wi].training.length || prevTotal <= 0) continue;
+    if (ph !== 'championship_taper' && totalOf(wi, targets[wi]) > prevTotal * 1.10 + DIST_EPS) {
+      targets[wi] = Math.max(info[wi].training.length * min, floorTraining(wi, prevTotal * 1.10));
+      targets[wi] = feasible(wi, targets[wi]);
+    }
+    // Preserve recovery and taper reductions.
+    if (original[wi].totalKm < original[wi - 1].totalKm - 0.001 &&
+        totalOf(wi, targets[wi]) >= prevTotal - DIST_EPS) {
+      const reduced = targets[wi] - 0.5;
+      if (reduced >= info[wi].training.length * min) targets[wi] = reduced;
+      while (totalOf(wi, targets[wi]) >= prevTotal - DIST_EPS && targets[wi] - 0.5 >= info[wi].training.length * min) {
+        targets[wi] -= 0.5;
+      }
+    }
+  }
+
+  plan.weeks.forEach((week, wi) => {
+    const inf = info[wi];
+    const days = inf.days;
+    const idx = inf.training;
+    const target = targets[wi];
+    const totalU = target + inf.fixed;
+
+    if (idx.length) {
+      const weightSum = idx.reduce((a, i) => a + Math.max(0, days[i].distanceKm || 0), 0);
+      const ideal = {};
+      const value = {};
+      const upper = {};
+      for (const i of idx) {
+        ideal[i] = weightSum > 0 ? Math.max(0, days[i].distanceKm || 0) / weightSum * target : target / idx.length;
+        upper[i] = Math.max(min, maxForDay(wi, i, totalU));
+      }
+      // If the quarter-week long-run limit leaves too little capacity, allow up to 27%.
+      let capSum = idx.reduce((a, i) => a + upper[i], 0);
+      if (capSum + DIST_EPS < target) {
+        for (const i of idx) {
+          if (days[i].kind === 'long_run' && idx.length + inf.races > 1) {
+            const dayMax = !adjusted && toUnits(days[i].distanceKm, units) > dayCapU
+              ? halfUnit(toUnits(days[i].distanceKm, units)) : floorHalf(dayCapU);
+            upper[i] = Math.max(min, Math.min(dayMax, floorHalf(totalU * 0.27)));
+          }
+        }
+      }
+      for (const i of idx) value[i] = clamp(floorHalf(ideal[i]), min, upper[i]);
+      let sum = idx.reduce((a, i) => a + value[i], 0);
+      let guardN = 0;
+      while (Math.abs(sum - target) > DIST_EPS && guardN++ < 2000) {
+        const adding = sum < target;
+        let best = -1;
+        let bestCost = Infinity;
+        for (const i of idx) {
+          const next = value[i] + (adding ? 0.5 : -0.5);
+          if (next < min - DIST_EPS || next > upper[i] + DIST_EPS) continue;
+          let cost = Math.pow(next - ideal[i], 2) - Math.pow(value[i] - ideal[i], 2);
+          // Prefer to keep the long run the longest session.
+          const longIdx = idx.find(j => days[j].kind === 'long_run');
+          if (adding && longIdx != null && i !== longIdx && next > value[longIdx]) cost += 2;
+          if (cost < bestCost - DIST_EPS) {
+            best = i;
+            bestCost = cost;
+          }
+        }
+        if (best < 0) break;
+        value[best] += adding ? 0.5 : -0.5;
+        sum += adding ? 0.5 : -0.5;
+      }
+      for (const i of idx) days[i].distanceKm = fromUnits(value[i], units);
+    }
+
+    for (const d of days) {
+      if (d.rest) d.distanceKm = 0;
+    }
+
+    const trainingKm = idx.reduce((a, i) => a + days[i].distanceKm, 0);
+    week.totalKm = inf.fixedKm + (units === 'km'
+      ? trainingKm
+      : fromUnits(idx.reduce((a, i) => a + halfUnit(toUnits(days[i].distanceKm, units)), 0), units));
+    if (adjusted) week.targetMi = week.totalKm / KM_PER_MI;
+
+    week.days = days.map(d => {
+      if (d.rest || d.kind === 'race') return d;
+      const base = buildWorkout({ kind: d.kind, date: d.date, zones, units, experience: exp, weeklyKm: week.totalKm, phase: ph });
+      const protect = wi === 0 && plan.guardrail && plan.guardrail.lowRecovery && workoutIntensity === 'higher' && !isHardKind(d.kind);
+      const out = prescribeAdjustedWorkout(base, {
+        distanceKm: d.distanceKm,
+        intensity: isHardKind(d.kind) || workoutIntensity === 'lower' ? workoutIntensity : 'standard',
+        zones, units, experience: exp, skipTypes,
+        protectedRecovery: protect,
+      });
+      out.weekday = d.weekday;
+      if (adjusted) {
+        out.weeklyMileage = weeklyMileage;
+        out.intensityLevel = workoutIntensity;
+      }
+      return out;
+    });
+
+    const prev = wi > 0 ? plan.weeks[wi - 1].totalKm : 0;
+    week.changePct = prev ? Math.round((week.totalKm / prev - 1) * 100) : null;
+    const first = wi === 0
+      ? week.badges[0]
+      : week.changePct == null ? null
+      : week.changePct > 0 ? '+' + week.changePct + '% ' + (week.changePct <= 10 ? 'safe ramp' : 'check ramp')
+      : week.changePct < 0 ? week.changePct + '% ' + (ph === 'championship_taper' ? 'taper' : 'easier week')
+      : 'Holds steady';
+    week.badges = [first, ...week.badges.slice(1)].filter(x => x != null);
+  });
+  return plan;
+}
+
 /** Apply independent weekly-mileage and intensity choices to a training plan. */
 export function buildTrainingPlan(options = {}) {
   const weeklyMileage = normalizeMileageLevel(options.weeklyMileage);
@@ -1279,7 +1583,8 @@ export function buildTrainingPlan(options = {}) {
     customClamped = Math.abs(customPeakMi - rawTarget) > 0.001;
   }
   if (weeklyMileage === 'standard' && workoutIntensity === 'standard' && customPeakMi == null) {
-    return buildBaseTrainingPlan({ ...options, workoutIntensity: 'standard' });
+    const base = buildBaseTrainingPlan({ ...options, workoutIntensity: 'standard' });
+    return base ? finalizeRoundedPlan(base, base, { weeklyMileage, workoutIntensity, customPeakMi }) : null;
   }
   const reference = buildBaseTrainingPlan({ ...options, workoutIntensity: 'standard' });
   if (!reference) return null;
@@ -1469,9 +1774,11 @@ export function buildTrainingPlan(options = {}) {
     week.badges = badges;
   });
 
+  finalizeRoundedPlan(plan, reference, { weeklyMileage, workoutIntensity, customPeakMi });
+
   const peakMi = Math.max(0, ...plan.weeks.map(w => w.totalKm)) / KM_PER_MI;
   const unitLabel = units === 'km' ? 'km' : 'mi';
-  const showDist = (miles) => fmtMi(units === 'km' ? miles * KM_PER_MI : miles) + ' ' + unitLabel + '/wk';
+  const showDist = (miles) => distLabel(mi(miles), units) + '/wk';
   const goalPeakMi = customPeakMi != null ? customPeakMi : (refPeak / KM_PER_MI) * PLAN_MILEAGE_FACTORS[weeklyMileage];
   const peakShort = goalPeakMi > 0 && peakMi < Math.min(goalPeakMi, capMi) * 0.95 && !recoveryLimited;
 
@@ -1503,10 +1810,10 @@ export function buildTrainingPlan(options = {}) {
         ? 'Workout Intensity: Higher. Quality days use sharper, controlled efforts with easy days between them.'
         : 'Workout Intensity: Standard. Uses the usual mix of easy and quality workouts.',
   );
-  if (capped) plan.notes.push('Weekly mileage was limited to ' + showDist(capMi) + ' to stay within a safe high school range for the athlete\'s experience level.');
+  if (capped) plan.notes.push('Weekly mileage was limited to ' + distLabel(fromUnits(floorHalf(toUnits(mi(capMi), units)), units), units) + '/wk to stay within a safe high school range for the athlete\'s experience level.');
   if (recoveryLimited) plan.notes.push('Recovery is low right now, so weekly mileage was not raised above the standard plan. Increase it once readiness and sleep recover.');
   if (peakShort) plan.notes.push('The peak week is about ' + showDist(peakMi) + ', under the requested level, because of safe weekly limits, days off, or skipped workouts.');
-  if (dayCapped) plan.notes.push('Single-day runs were limited to ' + fmtMi(units === 'km' ? SINGLE_DAY_CAP_MI[exp] * KM_PER_MI : SINGLE_DAY_CAP_MI[exp]) + ' ' + unitLabel + ' for this experience level.');
+  if (dayCapped) plan.notes.push('Single-day runs were limited to ' + distLabel(fromUnits(floorHalf(toUnits(dayCapKm, units)), units), units) + ' for this experience level.');
   return plan;
 }
 
@@ -1582,7 +1889,7 @@ export function buildAnonymizedCoachData(input = {}) {
   out.experience_level = EXP_KEYS.has(normalizeExperience(input.experience_level)) ? normalizeExperience(input.experience_level) : null;
   const ws = input.workout && typeof input.workout === 'object' ? input.workout : null;
   out.workout_summary = ws
-    ? [String(ws.title || '').replace(/[^A-Za-z0-9 +×x/–-]/g, '').slice(0, 60), ws.run_type && RUN_TYPES.has(ws.run_type) ? ws.run_type : '', ws.distanceKm ? (Math.round((ws.distanceKm / KM_PER_MI) * 10) / 10) + ' mi' : ''].filter(Boolean).join(', ')
+    ? [String(ws.title || '').replace(/[^A-Za-z0-9 +×x/–-]/g, '').slice(0, 60), ws.run_type && RUN_TYPES.has(ws.run_type) ? ws.run_type : '', ws.distanceKm ? distLabel(ws.distanceKm, 'mi', ws.run_type === 'race' ? 'race' : null) : ''].filter(Boolean).join(', ')
     : (typeof input.plan_summary === 'string' ? input.plan_summary.replace(/[^A-Za-z0-9 ,.%+–-]/g, '').slice(0, 160) : null);
   for (const k of Object.keys(out)) if (!ALLOWED_LLM_KEYS.includes(k) || out[k] == null) delete out[k];
   return out;
