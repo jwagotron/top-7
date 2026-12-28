@@ -877,7 +877,8 @@ test('distance labels use whole or half units without conversion drift', () => {
   assert.equal(distLabel(3.11 * KM_PER_MI, 'mi'), '3 mi');
   assert.equal(distLabel(3.4 * KM_PER_MI, 'mi'), '3.5 mi');
   assert.equal(distLabel(51.85 * KM_PER_MI, 'mi'), '52 mi');
-  assert.equal(distLabel(52.29 * KM_PER_MI, 'mi'), '52 mi');
+  assert.equal(distLabel(52.29 * KM_PER_MI, 'mi'), '52.5 mi');
+  assert.equal(distLabel(52.2 * KM_PER_MI, 'mi'), '52 mi');
   assert.equal(distLabel(3.500000001 * KM_PER_MI, 'mi'), '3.5 mi');
   assert.equal(distLabel(5, 'mi', 'race'), '3.1 mi');
   assert.equal(distLabel(5, 'km', 'race'), '5 km');
@@ -918,7 +919,10 @@ test('rounding: single workouts are half units for every level and custom target
     const custom = suggestWorkout({ fitness: VARSITY_1540, units, experience: 'varsity', focus: 'easy', date: '2026-12-29', targetDistance: 3.11 });
     assert.equal(distLabel(custom.workout.distanceKm, units), '3 ' + units);
     const race = suggestWorkout({ fitness: VARSITY_1540, units, experience: 'varsity', focus: 'race', volume: 'high', date: '2026-12-29' });
-    assert.ok(close(race.workout.distanceKm, 5, 1e-8));
+    // Preserve the original 5K conversion (3.10686 mi), rather than rounding it as a training run.
+    assert.ok(close(race.workout.distanceKm, 3.10686 * KM_PER_MI, 1e-8));
+    assert.ok(close(race.workout.distanceKm, 5, 0.00001));
+    assert.equal(distLabel(race.workout.distanceKm, units, race.workout.kind), units === 'km' ? '5 km' : '3.1 mi');
   }
 });
 
@@ -966,7 +970,9 @@ test('rounding: every training plan day and week uses clean distances and exact 
                   assert.equal(d.distanceKm, 0, tag);
                 } else if (d.kind === 'race') {
                   hasRace = true;
-                  assert.ok(close(d.distanceKm, 5, 1e-8), tag + ' race');
+                  assert.ok(close(d.distanceKm, 3.10686 * KM_PER_MI, 1e-8), tag + ' race');
+                  assert.ok(close(d.distanceKm, 5, 0.00001), tag + ' race');
+                  assert.equal(distLabel(d.distanceKm, units, d.kind), units === 'km' ? '5 km' : '3.1 mi', tag + ' race label');
                 } else {
                   const value = d.distanceKm / factor;
                   assert.ok(Math.abs(value * 2 - Math.round(value * 2)) < 1e-8, tag + ' ' + d.kind + ' ' + value);
