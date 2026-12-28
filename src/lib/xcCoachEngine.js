@@ -505,38 +505,7 @@ function normalizeLevel(value) {
   return v === 'lower' || v === 'higher' ? v : 'standard';
 }
 const LEVEL_NAMES = { lower: 'Lower', standard: 'Standard', higher: 'Higher' };
-
-// Five-level mileage / volume scale. Legacy 'lower'/'higher' map onto 'low'/'high'.
-export const MILEAGE_LEVELS = ['very_low', 'low', 'standard', 'high', 'very_high'];
-const MILEAGE_NAMES = { very_low: 'Very Low', low: 'Low', standard: 'Standard', high: 'High', very_high: 'Very High' };
-function normalizeMileageLevel(value) {
-  const v = String(value ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-  if (v === 'lower') return 'low';
-  if (v === 'higher') return 'high';
-  return MILEAGE_LEVELS.includes(v) ? v : 'standard';
-}
-const SINGLE_VOLUME_FACTORS = { very_low: 0.65, low: 0.82, standard: 1, high: 1.25, very_high: 1.55 };
-const PLAN_MILEAGE_FACTORS = { very_low: 0.62, low: 0.80, standard: 1, high: 1.25, very_high: 1.70 };
-// Upper weekly limits for high school runners. High enough that Very High and a
-// coach's custom peak target are not choked for experienced varsity runners.
-const HS_WEEKLY_CAP_MI = { beginner: 35, intermediate: 52, varsity: 80 };
-const CUSTOM_WEEKLY_MIN_MI = 8;
-const CUSTOM_WEEKLY_MAX_MI = 80;
-const CUSTOM_SINGLE_MIN_MI = 1;
-const CUSTOM_SINGLE_MAX_MI = 20;
-const SINGLE_DAY_CAP_MI = { beginner: 8, intermediate: 12, varsity: 16 };
-
-function parsePositive(value) {
-  if (value == null || value === '') return null;
-  const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
-function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
-function pctText(factor) {
-  const pct = Math.round(Math.abs(factor - 1) * 100);
-  return (factor < 1 ? '-' : '+') + pct + '%';
-}
-function fmtMi(n) { return (Math.round(n * 10) / 10).toString(); }
+const HS_WEEKLY_CAP_MI = { beginner: 25, intermediate: 40, varsity: 55 };
 
 function adjustedPace(zones, key, intensity, units) {
   const z = zoneOf(zones, key);
@@ -558,7 +527,7 @@ function prescribeAdjustedWorkout(base, { distanceKm, intensity = 'standard', zo
   const level = protectedRecovery ? 'lower' : intensity;
   const p = (key) => adjustedPace(zones, key, level, units);
   const easy = paceText(zones, 'easy');
-  const ratio = Math.min(2.2, Math.max(0.4, w.distanceKm / base.distanceKm));
+  const ratio = Math.min(1.5, Math.max(0.5, w.distanceKm / base.distanceKm));
   const lower = level === 'lower';
   const higher = level === 'higher';
 
@@ -566,14 +535,10 @@ function prescribeAdjustedWorkout(base, { distanceKm, intensity = 'standard', zo
   let warm = 0;
   if (structured) {
     warm = mi(w.kind === 'fartlek' ? 1 : w.kind === 'tempo' ? (exp === 'beginner' ? 1 : 1.5) : 1.5);
-    // Keep warm-up and cool-down unchanged for modest changes; scale them for much
-    // bigger or smaller sessions, and trim them when a short session needs it.
+    // Keep warm-up and cool-down unchanged unless a short session needs a modest trim.
     const originalWarm = warm;
-    if (ratio >= 1.2) warm = warm * Math.min(1.5, 1 + (ratio - 1) * 0.6);
-    else if (ratio <= 0.85) warm = warm * Math.max(0.7, ratio + 0.1);
     warm = Math.min(warm, w.distanceKm * 0.3);
-    warm = roundDist(warm, units);
-    if (Math.abs(warm - originalWarm) < 0.01 && !(skipTypes.has('strides') && /strides/.test(base.warmup || ''))) {
+    if (warm === originalWarm && !(skipTypes.has('strides') && /strides/.test(base.warmup || ''))) {
       w.warmup = base.warmup;
       w.cooldown = base.cooldown;
     } else {
@@ -703,7 +668,7 @@ function prescribeAdjustedWorkout(base, { distanceKm, intensity = 'standard', zo
 export function suggestWorkout({
   fitness, units = 'mi', focus = 'auto', date, experience = 'intermediate', phase = 'early_build',
   context = {}, recentPlanned = [], excludedTypes = [], excludedDays = [],
-  volume = 'standard', intensity = 'standard', targetDistance = null,
+  volume = 'standard', intensity = 'standard',
 } = {}) {
   if (!fitness || !Number.isFinite(fitness.vdot)) return null;
   const exp = normalizeExperience(experience);
@@ -782,61 +747,23 @@ export function suggestWorkout({
     watchFor.push('For a first-year runner, keep intervals relaxed and stop a rep early if form breaks down.');
   }
 
-  const vol = normalizeMileageLevel(volume);
+  const vol = normalizeLevel(volume);
   const inten = normalizeLevel(intensity);
   let workout = buildWorkout({ kind, date: day, zones, units, experience: exp, weeklyKm, phase });
   const adjustmentNotes = [];
   const adjustmentBadges = [];
-  // Optional exact target distance, entered in the coach's display units.
-  const rawTarget = parsePositive(targetDistance);
-  let customTargetMi = null;
-  let customClamped = false;
-  if (rawTarget != null && workout && !workout.rest && workout.kind !== 'race') {
-    const targetMi = units === 'km' ? rawTarget / KM_PER_MI : rawTarget;
-    customTargetMi = clamp(targetMi, CUSTOM_SINGLE_MIN_MI, CUSTOM_SINGLE_MAX_MI);
-    customClamped = Math.abs(customTargetMi - targetMi) > 0.001;
-  }
-  if ((vol !== 'standard' || inten !== 'standard' || customTargetMi != null) && workout && !workout.rest) {
+  if ((vol !== 'standard' || inten !== 'standard') && workout && !workout.rest) {
+    const factor = vol === 'lower' ? 0.8 : vol === 'higher' ? 1.2 : 1;
     const protect = downgraded || guard.lowRecovery;
     const originalKm = workout.distanceKm;
-    let factor = SINGLE_VOLUME_FACTORS[vol];
-    let distanceKm = originalKm * factor;
-    let recoveryLimited = false;
-    if (customTargetMi != null) {
-      distanceKm = mi(customTargetMi);
-      // A recovery day forced by low readiness should not become a big run.
-      if (protect && distanceKm > originalKm) {
-        distanceKm = originalKm;
-        recoveryLimited = true;
-      }
-      factor = originalKm > 0 ? distanceKm / originalKm : 1;
-    } else if (protect && vol !== 'standard' && factor > 1) {
-      // Keep recovery-protected days from growing.
-      distanceKm = originalKm;
-      factor = 1;
-      recoveryLimited = vol !== 'standard';
-    }
-    const dayCapKm = mi(SINGLE_DAY_CAP_MI[exp]);
-    let dayCapped = false;
-    if (workout.kind !== 'race' && distanceKm > dayCapKm && distanceKm > originalKm) {
-      distanceKm = Math.max(originalKm, dayCapKm);
-      dayCapped = true;
-    }
     workout = prescribeAdjustedWorkout(workout, {
-      distanceKm, intensity: inten, zones, units, experience: exp,
+      distanceKm: originalKm * factor, intensity: inten, zones, units, experience: exp,
       skipTypes, protectedRecovery: protect && inten === 'higher',
     });
-    if (customTargetMi != null) {
-      const label = 'Target distance: ' + distLabel(mi(customTargetMi), units);
-      adjustmentBadges.push(label);
-      adjustmentNotes.push(label + ' (custom). Distance changed from ' + distLabel(originalKm, units) + ' to ' + distLabel(workout.distanceKm, units) + ', keeping a sensible warm-up and cool-down. The mileage preset is overridden while a custom target is set.');
-      if (customClamped) adjustmentNotes.push('The custom target was kept within ' + distLabel(mi(CUSTOM_SINGLE_MIN_MI), units) + ' to ' + distLabel(mi(CUSTOM_SINGLE_MAX_MI), units) + ' for a single high school workout.');
-    } else if (vol !== 'standard') {
-      adjustmentBadges.push(MILEAGE_NAMES[vol] + ' volume (' + pctText(SINGLE_VOLUME_FACTORS[vol]) + ')');
-      adjustmentNotes.push('Volume: ' + MILEAGE_NAMES[vol] + '. Distance changed from ' + distLabel(originalKm, units) + ' to ' + distLabel(workout.distanceKm, units) + ' (about ' + Math.round(Math.abs(SINGLE_VOLUME_FACTORS[vol] - 1) * 100) + '% ' + (SINGLE_VOLUME_FACTORS[vol] < 1 ? 'less' : 'more') + '), keeping a sensible warm-up and cool-down.');
+    if (vol !== 'standard') {
+      adjustmentBadges.push(LEVEL_NAMES[vol] + ' volume (' + (vol === 'lower' ? '-20%' : '+20%') + ')');
+      adjustmentNotes.push('Volume: ' + LEVEL_NAMES[vol] + '. Distance changed from ' + distLabel(originalKm, units) + ' to ' + distLabel(workout.distanceKm, units) + ' (' + (vol === 'lower' ? 'about 20% less' : 'about 20% more') + '), keeping a sensible warm-up and cool-down.');
     }
-    if (recoveryLimited) adjustmentNotes.push('Recovery comes first today, so the distance was not increased.');
-    if (dayCapped) adjustmentNotes.push('Distance was limited to ' + distLabel(dayCapKm, units) + ' for a single day at this experience level.');
     if (inten !== 'standard') {
       adjustmentBadges.push(LEVEL_NAMES[inten] + ' intensity');
       if (protect && inten === 'higher') {
@@ -850,7 +777,6 @@ export function suggestWorkout({
     workout.adjustmentBadges = adjustmentBadges;
     workout.volume = vol;
     workout.intensityLevel = inten;
-    if (customTargetMi != null) workout.targetDistance = customTargetMi;
   }
   const why = [...adjustmentNotes];
   if (focus === 'auto') why.push('Auto-Recommend chose this because: ' + autoReason);
@@ -860,7 +786,7 @@ export function suggestWorkout({
   why.push('Target paces come from ' + src + ', which gives a fitness score (VDOT) of about ' + fitness.vdot.toFixed(1) + '.');
 
   for (const n of filterNotes) watchFor.push(n);
-  return { workout, zones, why, watchFor, downgraded, requestedKind, guardrail: guard, fitness, filterBadges: [...adjustmentBadges, ...filterBadges(excludedDays, excludedTypes)], volume: vol, intensity: inten, targetDistance: customTargetMi };
+  return { workout, zones, why, watchFor, downgraded, requestedKind, guardrail: guard, fitness, filterBadges: [...adjustmentBadges, ...filterBadges(excludedDays, excludedTypes)], volume: vol, intensity: inten };
 }
 
 // ---------------------------------------------------------------------------
@@ -1155,16 +1081,9 @@ function buildBaseTrainingPlan({
 
 /** Apply independent weekly-mileage and intensity choices to a training plan. */
 export function buildTrainingPlan(options = {}) {
-  const weeklyMileage = normalizeMileageLevel(options.weeklyMileage);
+  const weeklyMileage = normalizeLevel(options.weeklyMileage);
   const workoutIntensity = normalizeLevel(options.workoutIntensity);
-  const rawTarget = parsePositive(options.targetWeeklyMiles);
-  let customPeakMi = null;
-  let customClamped = false;
-  if (rawTarget != null) {
-    customPeakMi = clamp(rawTarget, CUSTOM_WEEKLY_MIN_MI, CUSTOM_WEEKLY_MAX_MI);
-    customClamped = Math.abs(customPeakMi - rawTarget) > 0.001;
-  }
-  if (weeklyMileage === 'standard' && workoutIntensity === 'standard' && customPeakMi == null) {
+  if (weeklyMileage === 'standard' && workoutIntensity === 'standard') {
     return buildBaseTrainingPlan({ ...options, workoutIntensity: 'standard' });
   }
   const reference = buildBaseTrainingPlan({ ...options, workoutIntensity: 'standard' });
@@ -1174,453 +1093,19 @@ export function buildTrainingPlan(options = {}) {
     : buildBaseTrainingPlan({ ...options, workoutIntensity });
   const { zones, units, experience: exp, phase: ph } = plan;
   const skipTypes = new Set(plan.excludedTypes);
-
-  const refTotals = reference.weeks.map(w => w.totalKm);
-  const refPeak = Math.max(0, ...refTotals);
-  const capMi = HS_WEEKLY_CAP_MI[exp];
-  const capKm = mi(capMi);
-  let factor = PLAN_MILEAGE_FACTORS[weeklyMileage];
-  if (customPeakMi != null && refPeak > 0) factor = mi(customPeakMi) / refPeak;
-
-  // Desired total for each week, following the standard plan's shape.
-  let desired = refTotals.map(t => t * factor);
+  const factor = weeklyMileage === 'lower' ? 0.82 : weeklyMileage === 'higher' ? 1.18 : 1;
+  const capKm = mi(HS_WEEKLY_CAP_MI[exp]);
   let capped = false;
-  desired = desired.map((d, i) => {
-    if (d > capKm && d > refTotals[i]) {
-      capped = true;
-      return Math.max(refTotals[i], capKm);
-    }
-    return d;
-  });
-  // Low readiness or short sleep: do not raise mileage above the standard plan.
-  let recoveryLimited = false;
-  if (plan.guardrail.lowRecovery) {
-    desired = desired.map((d, i) => {
-      if (d > refTotals[i] + 0.001) { recoveryLimited = true; return refTotals[i]; }
-      return d;
-    });
-  }
-
-  const dayCapKm = mi(SINGLE_DAY_CAP_MI[exp]);
-    let dayCapped = false;
-    if (workout.kind !== 'race' && distanceKm > dayCapKm && distanceKm > originalKm) {
-      distanceKm = Math.max(originalKm, dayCapKm);
-      dayCapped = true;
-    }
-    workout = prescribeAdjustedWorkout(workout, {
-      distanceKm, intensity: inten, zones, units, experience: exp,
-      skipTypes, protectedRecovery: protect && inten === 'higher',
-    });
-    if (customTargetMi != null) {
-      const label = 'Target distance: ' + distLabel(mi(customTargetMi), units);
-      adjustmentBadges.push(label);
-      adjustmentNotes.push(label + ' (custom). Distance changed from ' + distLabel(originalKm, units) + ' to ' + distLabel(workout.distanceKm, units) + ', keeping a sensible warm-up and cool-down. The mileage preset is overridden while a custom target is set.');
-      if (customClamped) adjustmentNotes.push('The custom target was kept within ' + distLabel(mi(CUSTOM_SINGLE_MIN_MI), units) + ' to ' + distLabel(mi(CUSTOM_SINGLE_MAX_MI), units) + ' for a single high school workout.');
-    } else if (vol !== 'standard') {
-      adjustmentBadges.push(MILEAGE_NAMES[vol] + ' volume (' + pctText(SINGLE_VOLUME_FACTORS[vol]) + ')');
-      adjustmentNotes.push('Volume: ' + MILEAGE_NAMES[vol] + '. Distance changed from ' + distLabel(originalKm, units) + ' to ' + distLabel(workout.distanceKm, units) + ' (about ' + Math.round(Math.abs(SINGLE_VOLUME_FACTORS[vol] - 1) * 100) + '% ' + (SINGLE_VOLUME_FACTORS[vol] < 1 ? 'less' : 'more') + '), keeping a sensible warm-up and cool-down.');
-    }
-    if (recoveryLimited) adjustmentNotes.push('Recovery comes first today, so the distance was not increased.');
-    if (dayCapped) adjustmentNotes.push('Distance was limited to ' + distLabel(dayCapKm, units) + ' for a single day at this experience level.');
-    if (inten !== 'standard') {
-      adjustmentBadges.push(LEVEL_NAMES[inten] + ' intensity');
-      if (protect && inten === 'higher') {
-        adjustmentNotes.push('Intensity: Higher was requested, but this workout stays gentle to protect recovery.');
-      } else {
-        adjustmentNotes.push(inten === 'lower'
-          ? 'Intensity: Lower. The effort is gentler, with slower paces and fewer hard repeats.'
-          : 'Intensity: Higher. The effort is a little sharper, staying within safe paces for high school cross country.');
-      }
-    }
-    workout.adjustmentBadges = adjustmentBadges;
-    workout.volume = vol;
-    workout.intensityLevel = inten;
-    if (customTargetMi != null) workout.targetDistance = customTargetMi;
-  }
-  const why = [...adjustmentNotes];
-  if (focus === 'auto') why.push('Auto-Recommend chose this because: ' + autoReason);
-  if (downgraded) why.push('The requested ' + (WORKOUT_FOCUSES.find(f => f.key === requestedKind)?.label || requestedKind) + ' session was changed to protect recovery.');
-  why.push(workout.note);
-  const src = fitness.source === 'vo2max' ? 'Garmin VO2 max of ' + fitness.vo2Max : 'the ' + (PR_DISTANCES[fitness.prDistance]?.label || '') + ' time of ' + formatSeconds(fitness.prTimeSec);
-  why.push('Target paces come from ' + src + ', which gives a fitness score (VDOT) of about ' + fitness.vdot.toFixed(1) + '.');
-
-  for (const n of filterNotes) watchFor.push(n);
-  return { workout, zones, why, watchFor, downgraded, requestedKind, guardrail: guard, fitness, filterBadges: [...adjustmentBadges, ...filterBadges(excludedDays, excludedTypes)], volume: vol, intensity: inten, targetDistance: customTargetMi };
-}
-
-// ---------------------------------------------------------------------------
-// Mode B: multi-week plan
-// ---------------------------------------------------------------------------
-const DAY_PATTERNS = {
-  4: [0, 2, 4, 6],
-  5: [0, 1, 3, 4, 6],
-  6: [0, 1, 2, 3, 4, 6],
-};
-
-function phaseWeekKinds(phase, weekIdx, weeks, exp) {
-  const hardOk = true;
-  const q1 = exp === 'beginner' ? 'fartlek' : 'interval';
-  switch (phase) {
-    case 'summer_base':
-      return { quality1: weekIdx % 2 === 0 ? 'strides' : 'fartlek', quality2: 'strides', long: 'long_run', qualityIsHard: weekIdx % 2 !== 0 };
-    case 'early_build':
-      return { quality1: q1, quality2: 'tempo', long: 'long_run', qualityIsHard: hardOk };
-    case 'mid_season':
-      return { quality1: 'tempo', quality2: exp === 'beginner' ? 'strides' : 'interval', long: 'long_run', qualityIsHard: true };
-    case 'championship_taper':
-    default:
-      return { quality1: weekIdx === weeks - 1 ? 'shakeout' : 'tempo', quality2: 'strides', long: 'long_run', qualityIsHard: weekIdx !== weeks - 1 };
-  }
-}
-
-function weeklyTargetsMi({ startMi, weeks, phase, exp }) {
-  const out = [];
-  let cur = startMi;
-  for (let i = 0; i < weeks; i++) {
-    if (i === 0) { out.push(cur); continue; }
-    if (phase === 'championship_taper') {
-      const cuts = weeks === 1 ? [0.8] : weeks === 2 ? [0.85, 0.7] : [0.9, 0.8, 0.65];
-      cur = startMi * (cuts[i] ?? 0.65);
-    } else if (phase === 'mid_season') {
-      cur = cur * 1.0;
-    } else if (weeks === 4 && i === 3 && phase === 'early_build') {
-      cur = cur * 0.9; // recovery week
-    } else {
-      cur = cur * (exp === 'beginner' ? 1.08 : 1.08);
-    }
-    out.push(cur);
-  }
-  return out;
-}
-
-/**
- * Mode B: build a 1, 2 or 4 week plan starting on the Monday of startDate's week
- * (or startDate if it is a Monday). Returns weeks with day-by-day workouts.
- */
-function buildBaseTrainingPlan({
-  fitness, units = 'mi', weeks = 4, phase = 'early_build', experience = 'intermediate',
-  daysPerWeek = 5, raceDay = null, startDate, context = {}, excludedDays = [], excludedTypes = [],
-  workoutIntensity = 'standard',
-} = {}) {
-  if (!fitness || !Number.isFinite(fitness.vdot)) return null;
-  const exp = normalizeExperience(experience);
-  const ph = normalizePhase(phase);
-  const nWeeks = [1, 2, 4].includes(Number(weeks)) ? Number(weeks) : 4;
-  const dpw = [4, 5, 6].includes(Number(daysPerWeek)) ? Number(daysPerWeek) : 5;
-  const offDays = new Set(normalizeExcludedDays(excludedDays));
-  const skipTypes = new Set(normalizeExcludedTypes(excludedTypes));
-  const dayChoice = chooseRunningDays(dpw, offDays);
-  const effectiveDpw = dayChoice.target;
-  const zones = computePaceZones(fitness.vdot, units);
-  const start = startDate || toDateStr(new Date());
-  const monday = addDays(start, -weekdayIndex(start));
-
-  const baseMi = context.avgWeeklyMi && context.avgWeeklyMi > 3
-    ? context.avgWeeklyMi
-    : EXPERIENCE_LEVELS[exp].baseWeeklyMi;
-  const startMi = baseMi;
-  const targets = weeklyTargetsMi({ startMi, weeks: nWeeks, phase: ph, exp });
-  const guard = recoveryGuardrail(context);
-
-  let raceIdx = null;
-  if (raceDay != null && raceDay !== '' && raceDay !== 'none') {
-    const r = String(raceDay).toLowerCase();
-    const map = { monday: 0, tuesday: 1, wednesday: 2, thursday: 3, friday: 4, saturday: 5, sunday: 6 };
-    raceIdx = map[r] != null ? map[r] : (Number.isFinite(Number(raceDay)) ? Number(raceDay) : null);
-  }
-
-  const pattern = dayChoice.days;
-  const planWeeks = [];
-  for (let w = 0; w < nWeeks; w++) {
-    const weekStart = addDays(monday, w * 7);
-    const targetMi = targets[w];
-    const weeklyKm = mi(targetMi);
-    const kinds = phaseWeekKinds(ph, w, nWeeks, exp);
-    const days = [];
-    const runningDays = new Set(pattern);
-
-    // Race day for this week, only when the coach picked one and the phase includes racing.
-    let raceThisWeek = null;
-    if (raceIdx != null && (ph === 'mid_season' || ph === 'championship_taper')) raceThisWeek = raceIdx;
-
-    const slots = {};
-    for (let d = 0; d < 7; d++) slots[d] = runningDays.has(d) ? 'easy' : 'rest';
-    if (raceThisWeek != null && offDays.has(engineToJsDay(raceThisWeek))) raceThisWeek = null; // race day is a day off
-    if (raceThisWeek != null) slots[raceThisWeek] = 'race';
-
-    // Long run: Sunday, unless Sunday is race day or the day after a Saturday race.
-    let longIdx = 6;
-    if (raceThisWeek === 6) longIdx = 5;
-    if (raceThisWeek === 5) longIdx = 0;
-    if (slots[longIdx] === 'rest') {
-      const alt = [6, 5, 0, 4, 2].find(d => slots[d] === 'easy' && d !== raceThisWeek);
-      if (alt != null) longIdx = alt;
-    }
-    if (slots[longIdx] === 'easy') slots[longIdx] = kinds.long;
-
-    // Day after a race is recovery.
-    if (raceThisWeek != null && raceThisWeek < 6 && slots[raceThisWeek + 1] === 'easy') slots[raceThisWeek + 1] = 'recovery';
-    // Day before a race is a short shakeout.
-    if (raceThisWeek != null && raceThisWeek > 0 && slots[raceThisWeek - 1] !== 'race') {
-      if (slots[raceThisWeek - 1] === 'easy' || slots[raceThisWeek - 1] === kinds.long) slots[raceThisWeek - 1] = 'shakeout';
-    }
-
-    const isAdjacentHard = (d) => [d - 1, d + 1].some(x => x >= 0 && x < 7 && (slots[x] === 'race' || isHardKind(slots[x])));
-    const place = (kind, preferred) => {
-      const order = [preferred, ...pattern].filter((v, i, arr) => arr.indexOf(v) === i);
-      for (const d of order) {
-        if (slots[d] !== 'easy') continue;
-        if (isHardKind(kind) && isAdjacentHard(d)) continue;
-        slots[d] = kind;
-        return true;
-      }
-      return false;
-    };
-    place(kinds.quality1, 1);
-    const racesThisWeek = raceThisWeek != null;
-    if (exp !== 'beginner' && effectiveDpw >= 5) {
-      // In a race week, the second quality day becomes strides so the race is the hard effort.
-      place(racesThisWeek ? 'strides' : kinds.quality2, 3);
-    }
-    if (slots[0] === 'easy' && effectiveDpw >= 5) slots[0] = 'strides';
-
-    // Coach filters: never schedule a skipped workout type; substitute easy aerobic running.
-    const skippedQualityDays = new Set();
-    for (let d = 0; d < 7; d++) {
-      if (skipTypes.has(slots[d])) {
-        skippedQualityDays.add(d);
-        slots[d] = 'easy';
-      }
-    }
-    // Days off are always rest days.
-    for (let d = 0; d < 7; d++) {
-      if (offDays.has(engineToJsDay(d))) slots[d] = 'rest';
-    }
-
-    // Recovery guardrail applies to the first days of week 1 only (today's state).
-    if (w === 0 && guard.lowRecovery) {
-      const firstRun = pattern[0];
-      if (isHardKind(slots[firstRun])) slots[firstRun] = 'recovery';
-    }
-
-    // Intensity filter: lower replaces hard training with aerobic running;
-    // higher adds or upgrades quality work only where it remains safe.
-    if (workoutIntensity === 'lower') {
-      let converted = 0;
-      for (let d = 0; d < 7; d++) {
-        if (isHardKind(slots[d]) && slots[d] !== 'race') {
-          slots[d] = !skipTypes.has('strides') && converted % 2 === 0 ? 'strides' : 'easy';
-          converted++;
-        }
-      }
-    } else if (workoutIntensity === 'higher') {
-      const protectedWeek = w === 0 && guard.lowRecovery;
-      const finalTaper = ph === 'championship_taper' && w === nWeeks - 1;
-      const previousHard = w > 0 && isHardKind(planWeeks[w - 1].days[6].kind);
-      const adjacent = (d) => (d === 0 ? previousHard : isHardKind(slots[d - 1])) || (d < 6 && isHardKind(slots[d + 1]));
-
-      if (!protectedWeek) {
-        for (let d = 0; d < 7; d++) {
-          if (slots[d] === 'fartlek' && exp !== 'beginner') {
-            if (!skipTypes.has('interval')) slots[d] = 'interval';
-            else if (!skipTypes.has('tempo')) slots[d] = 'tempo';
-          }
-        }
-      }
-      if (!protectedWeek && !finalTaper && raceThisWeek == null) {
-        const maxHard = EXPERIENCE_LEVELS[exp].hardDays;
-        let choices = exp === 'beginner'
-          ? ['fartlek']
-          : ['tempo', 'interval'].filter(k => !skipTypes.has(k));
-        if (exp === 'beginner' && skipTypes.has('tempo') && skipTypes.has('interval')) choices = [];
-        // Do not add replacement hard sessions on days whose workout was skipped.
-        const order = [1, 3, 4, 0, 2, 5, 6];
-        for (const d of order) {
-          const hard = Object.values(slots).filter(k => isHardKind(k)).length;
-          if (hard >= maxHard || !choices.length) break;
-          if (skippedQualityDays.has(d)) continue;
-          if (slots[d] !== 'easy' && slots[d] !== 'strides') continue;
-          if (offDays.has(engineToJsDay(d)) || adjacent(d)) continue;
-          const choice = choices.find(k => !Object.values(slots).includes(k)) || choices[0];
-          slots[d] = choice;
-        }
-      }
-    }
-
-    // Keep adjusted plans separated across week boundaries as well.
-    if (workoutIntensity !== 'standard' && w > 0 && isHardKind(planWeeks[w - 1].days[6].kind) &&
-        isHardKind(slots[0]) && slots[0] !== 'race') {
-      slots[0] = 'easy';
-    }
-
-    // Build workouts, then scale distances to weekly target.
-    const built = [];
-    for (let d = 0; d < 7; d++) {
-      const date = addDays(weekStart, d);
-      built.push(buildWorkout({ kind: slots[d], date, zones, units, experience: exp, weeklyKm, phase: ph }));
-    }
-    const sumKm = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
-    if (sumKm > 0) {
-      const scale = weeklyKm / sumKm;
-      for (const b of built) {
-        if (b.distanceKm > 0 && b.kind !== 'race') b.distanceKm = Math.max(mi(1), roundDist(b.distanceKm * scale, units));
-      }
-      // Enforce long-run cap at 25% of weekly volume.
-      const total = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
-      for (const b of built) {
-        if (b.kind === 'long_run' && b.distanceKm > total * 0.25 + 0.01) {
-          const excess = b.distanceKm - total * 0.25;
-          b.distanceKm = roundDist(total * 0.25, units);
-          const easyDays = built.filter(x => x.kind === 'easy' || x.kind === 'strides' || x.kind === 'recovery');
-          if (easyDays.length) easyDays[0].distanceKm = roundDist(easyDays[0].distanceKm + excess / easyDays.length * easyDays.length, units);
-        }
-      }
-    }
-    for (const b of built) b.weekday = WEEKDAY_NAMES[weekdayIndex(b.date)];
-
-    // Rounding can push a ramp slightly past the target; trim easy running so no
-    // week grows more than 10% over the previous week.
-    if (w > 0 && ph !== 'championship_taper') {
-      const prevTotal = planWeeks[w - 1].totalKm;
-      let total = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
-      let guardN = 0;
-      while (prevTotal > 0 && total > prevTotal * 1.10 && guardN < 40) {
-        const adjustable = built.filter(b => b.distanceKm > mi(1) && b.kind !== 'race')
-          .sort((a, b) => b.distanceKm - a.distanceKm);
-        if (!adjustable.length) break;
-        adjustable[0].distanceKm = Math.max(mi(1), adjustable[0].distanceKm - mi(0.25));
-        total = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
-        guardN++;
-      }
-    }
-
-    const totalKm = built.reduce((a, b) => a + (b.distanceKm || 0), 0);
-    const hardCount = built.filter(b => isHardKind(b.kind) && b.kind !== 'race').length + built.filter(b => b.kind === 'race').length;
-    const prevMi = w === 0 ? null : planWeeks[w - 1].totalKm / KM_PER_MI;
-    const changePct = prevMi ? Math.round((totalKm / KM_PER_MI / prevMi - 1) * 100) : null;
-    const badges = [];
-    if (changePct == null) badges.push(context.avgWeeklyMi ? 'Starts from recent average mileage' : 'Starts from ' + EXPERIENCE_LEVELS[exp].label + ' baseline');
-    else if (changePct > 0) badges.push('+' + changePct + '% ' + (changePct <= 10 ? 'safe ramp' : 'check ramp'));
-    else if (changePct < 0) badges.push(changePct + '% ' + (ph === 'championship_taper' ? 'taper' : 'easier week'));
-    else badges.push('Holds steady');
-    badges.push(hardCount + ' quality day' + (hardCount === 1 ? '' : 's') + (built.some(b => b.kind === 'long_run') ? ' + 1 long run' : ''));
-
-    planWeeks.push({
-      index: w + 1,
-      startDate: weekStart,
-      endDate: addDays(weekStart, 6),
-      targetMi,
-      totalKm,
-      changePct,
-      badges,
-      days: built,
-    });
-  }
-
-  const notes = [
-    SEASON_PHASES[ph].plain,
-    'Weekly mileage never increases more than about 10% from one week to the next.',
-    'Hard days are separated by easy or rest days, and the long run stays near a quarter of weekly mileage.',
-  ];
-  if (exp === 'beginner') notes.push('For a first-year runner, only one harder session per week is used, and fartlek replaces harder intervals.');
-  if (!context.avgWeeklyMi) notes.push('No recent shared mileage was found, so the plan starts from a typical ' + EXPERIENCE_LEVELS[exp].label + ' weekly volume. Adjust if the athlete runs more or less.');
-  if (guard.lowRecovery) notes.push(guard.message + ' The first hard day of week 1 was adjusted if needed.');
-
-  const fBadges = filterBadges(excludedDays, excludedTypes);
-  if (dayChoice.target < dayChoice.requested) {
-    notes.push('You asked for ' + dayChoice.requested + ' days per week but marked ' + offDays.size + ' day' + (offDays.size === 1 ? '' : 's') + ' off, so the plan runs ' + dayChoice.target + ' day' + (dayChoice.target === 1 ? '' : 's') + ' per week on the allowed days.');
-  }
-  if (offDays.size) notes.push('No running is scheduled on ' + [...offDays].map(d => JS_DAY_NAMES_FULL[d]).join(', ') + '.');
-  if (skipTypes.size) notes.push('Skipped workout types (' + [...skipTypes].map(t => TYPE_BADGE[t].replace('No ', '')).join(', ') + ') are replaced with easy aerobic running.');
-  if (raceIdx != null && offDays.has(engineToJsDay(raceIdx)) && (ph === 'mid_season' || ph === 'championship_taper')) notes.push('The chosen race day is marked as a day off, so no race was scheduled.');
-
-  return { weeks: planWeeks, zones, phase: ph, experience: exp, daysPerWeek: effectiveDpw, requestedDaysPerWeek: dayChoice.requested, notes, guardrail: guard, fitness, units, filterBadges: fBadges, excludedDays: [...offDays], excludedTypes: [...skipTypes] };
-}
-
-
-/** Apply independent weekly-mileage and intensity choices to a training plan. */
-export function buildTrainingPlan(options = {}) {
-  const weeklyMileage = normalizeMileageLevel(options.weeklyMileage);
-  const workoutIntensity = normalizeLevel(options.workoutIntensity);
-  const rawTarget = parsePositive(options.targetWeeklyMiles);
-  let customPeakMi = null;
-  let customClamped = false;
-  if (rawTarget != null) {
-    customPeakMi = clamp(rawTarget, CUSTOM_WEEKLY_MIN_MI, CUSTOM_WEEKLY_MAX_MI);
-    customClamped = Math.abs(customPeakMi - rawTarget) > 0.001;
-  }
-  if (weeklyMileage === 'standard' && workoutIntensity === 'standard' && customPeakMi == null) {
-    return buildBaseTrainingPlan({ ...options, workoutIntensity: 'standard' });
-  }
-  const reference = buildBaseTrainingPlan({ ...options, workoutIntensity: 'standard' });
-  if (!reference) return null;
-  const plan = workoutIntensity === 'standard'
-    ? reference
-    : buildBaseTrainingPlan({ ...options, workoutIntensity });
-  const { zones, units, experience: exp, phase: ph } = plan;
-  const skipTypes = new Set(plan.excludedTypes);
-
-  const refTotals = reference.weeks.map(w => w.totalKm);
-  const refPeak = Math.max(0, ...refTotals);
-  const capMi = HS_WEEKLY_CAP_MI[exp];
-  const capKm = mi(capMi);
-  let factor = PLAN_MILEAGE_FACTORS[weeklyMileage];
-  if (customPeakMi != null && refPeak > 0) factor = mi(customPeakMi) / refPeak;
-
-  // Desired total for each week, following the standard plan's shape.
-  let desired = refTotals.map(t => t * factor);
-  let capped = false;
-  desired = desired.map((d, i) => {
-    if (d > capKm && d > refTotals[i]) {
-      capped = true;
-      return Math.max(refTotals[i], capKm);
-    }
-    return d;
-  });
-  // Low readiness or short sleep: do not raise mileage above the standard plan.
-  let recoveryLimited = false;
-  if (plan.guardrail.lowRecovery) {
-    desired = desired.map((d, i) => {
-      if (d > refTotals[i] + 0.001) { recoveryLimited = true; return refTotals[i]; }
-      return d;
-    });
-  }
-
-  const increasing = desired.some((d, i) => d > refTotals[i] + 0.001);
-  if (increasing) {
-    // Build up smoothly: start no more than ~10% above the standard first week,
-    // then allow up to ~10% growth per week until the target is reached.
-    const first = Math.min(desired[0], Math.max(refTotals[0], refTotals[0] * 1.10));
-    desired[0] = first;
-    for (let i = 1; i < desired.length; i++) {
-      if (ph === 'championship_taper') continue;
-      desired[i] = Math.min(desired[i], desired[i - 1] * 1.10);
-    }
-    // If the ramp could not reach the target peak, let earlier weeks rise a bit
-    // (still <= 10% per week) only when the target itself needs it.
-    for (let pass = 0; pass < 3 && ph !== 'championship_taper'; pass++) {
-      for (let i = desired.length - 1; i > 0; i--) {
-        const goal = Math.min(refTotals[i] * factor, capKm);
-        if (desired[i] < goal - 0.001 && desired[i - 1] < desired[i] * 1.0) {
-          // nothing
-        }
-        if (desired[i] < goal - 0.001) {
-          const needPrev = desired[i] > 0 ? goal / 1.10 : 0;
-          if (desired[i - 1] < needPrev) desired[i - 1] = Math.min(needPrev, Math.max(desired[i - 1], capKm));
-        }
-      }
-    }
-  }
-
-  const dayCapKm = mi(SINGLE_DAY_CAP_MI[exp]);
-  let dayCapped = false;
-  let peakShort = false;
 
   plan.weeks.forEach((week, wi) => {
     const ref = reference.weeks[wi];
-    let want = desired[wi];
+    let desired = ref.totalKm * factor;
+    if (weeklyMileage === 'higher' && desired > capKm) {
+      desired = Math.max(ref.totalKm, capKm);
+      capped = true;
+    }
     const prev = wi > 0 ? plan.weeks[wi - 1].totalKm : 0;
-    if (prev > 0 && ph !== 'championship_taper') want = Math.min(want, prev * 1.10);
+    if (prev > 0) desired = Math.min(desired, Math.floor(prev * 1.10 * 100) / 100);
 
     const days = week.days;
     const races = days.filter(d => !d.rest && d.kind === 'race');
@@ -1629,12 +1114,12 @@ export function buildTrainingPlan(options = {}) {
     const movableKm = movable.reduce((a, d) => a + d.distanceKm, 0);
 
     if (movableKm > 0) {
-      const available = Math.max(0, want - fixed);
+      const available = Math.max(0, desired - fixed);
       for (const d of movable) d.distanceKm = fineDist(d.distanceKm / movableKm * available);
 
       // Keep the long run at or below a quarter of the week's mileage.
       for (const d of movable.filter(x => x.kind === 'long_run')) {
-        const limit = Math.floor(want * 0.25 * 100) / 100;
+        const limit = Math.floor(desired * 0.25 * 100) / 100;
         if (d.distanceKm > limit) {
           const excess = d.distanceKm - limit;
           d.distanceKm = limit;
@@ -1642,50 +1127,26 @@ export function buildTrainingPlan(options = {}) {
           const preferred = others.filter(x => x.kind === 'easy' || x.kind === 'strides' || x.kind === 'recovery');
           const recipients = preferred.length ? preferred : others;
           if (recipients.length) {
-            const share = excess / recipients.length;
-            for (const r of recipients) r.distanceKm = fineDist(r.distanceKm + share);
+            recipients[0].distanceKm = fineDist(recipients[0].distanceKm + excess);
           }
         }
       }
-
-      // Sensible single-day cap; move overflow onto other running days when possible.
-      for (let guardN = 0; guardN < 20; guardN++) {
-        const over = movable.filter(d => d.distanceKm > dayCapKm + 0.001);
-        if (!over.length) break;
-        let excess = 0;
-        for (const d of over) { excess += d.distanceKm - dayCapKm; d.distanceKm = dayCapKm; }
-        dayCapped = true;
-        const receivers = movable.filter(d => d.distanceKm < dayCapKm - 0.001 && d.kind !== 'long_run');
-        if (!receivers.length) break;
-        const share = excess / receivers.length;
-        for (const r of receivers) r.distanceKm = fineDist(Math.min(dayCapKm, r.distanceKm + share));
-      }
-
+      // Correct small rounding differences without increasing the long run.
       let total = days.reduce((a, d) => a + (d.distanceKm || 0), 0);
-      const diff = fineDist(want - total);
-      if (Math.abs(diff) > 0.001) {
-        const correction = movable.find(d => d.kind === 'easy' && d.distanceKm + diff <= dayCapKm) ||
-          movable.find(d => d.kind !== 'long_run' && d.distanceKm + diff > 0) || movable[0];
-        if (correction && correction.distanceKm + diff > 0) {
-          if (correction.kind !== 'long_run' || diff < 0) correction.distanceKm = fineDist(correction.distanceKm + diff);
-        }
+      const diff = fineDist(desired - total);
+      const correction = movable.find(d => d.kind === 'easy') || movable.find(d => d.kind !== 'long_run') || movable[0];
+      if (correction && correction.distanceKm + diff > 0) {
+        if (correction.kind !== 'long_run' || diff < 0) correction.distanceKm = fineDist(correction.distanceKm + diff);
       }
       total = days.reduce((a, d) => a + (d.distanceKm || 0), 0);
-      if (prev > 0 && ph !== 'championship_taper' && total > prev * 1.10) {
-        let over = total - prev * 1.10;
-        const trims = [...movable].sort((a, b) => b.distanceKm - a.distanceKm);
-        for (const trim of trims) {
-          if (over <= 0.001) break;
-          const can = Math.max(0, trim.distanceKm - mi(1));
-          const cut = Math.min(can, over);
-          trim.distanceKm = fineDist(trim.distanceKm - cut);
-          over -= cut;
-        }
+      if (prev > 0 && total > prev * 1.10) {
+        const trim = [...movable].sort((a, b) => b.distanceKm - a.distanceKm)[0];
+        trim.distanceKm = fineDist(Math.max(0, trim.distanceKm - Math.ceil((total - prev * 1.10) * 100) / 100));
       }
     }
 
     week.totalKm = fineDist(days.reduce((a, d) => a + (d.distanceKm || 0), 0));
-    week.targetMi = week.totalKm / KM_PER_MI;
+    week.targetMi = ref.targetMi * (ref.totalKm > 0 ? week.totalKm / ref.totalKm : factor);
     week.changePct = prev ? Math.round((week.totalKm / prev - 1) * 100) : null;
 
     week.days = days.map(d => {
@@ -1714,43 +1175,23 @@ export function buildTrainingPlan(options = {}) {
     week.badges = badges;
   });
 
-  const peakMi = Math.max(0, ...plan.weeks.map(w => w.totalKm)) / KM_PER_MI;
-  const unitLabel = units === 'km' ? 'km' : 'mi';
-  const showDist = (miles) => fmtMi(units === 'km' ? miles * KM_PER_MI : miles) + ' ' + unitLabel + '/wk';
-  if (customPeakMi != null && peakMi < customPeakMi * 0.95 && !capped && !recoveryLimited) peakShort = true;
-
-  let mileageBadge;
-  let mileageNote;
-  if (customPeakMi != null) {
-    mileageBadge = 'Target peak: ' + showDist(customPeakMi);
-    mileageNote = 'Target peak weekly mileage: ' + showDist(customPeakMi) + ' (custom). The plan builds toward this peak and the highest week is about ' + showDist(peakMi) + '. The mileage preset is overridden while a custom target is set.';
-    if (customClamped) mileageNote += ' The custom target was kept within ' + showDist(CUSTOM_WEEKLY_MIN_MI) + ' to ' + showDist(CUSTOM_WEEKLY_MAX_MI) + '.';
-  } else {
-    mileageBadge = 'Weekly Mileage: ' + MILEAGE_NAMES[weeklyMileage] +
-      (weeklyMileage === 'standard' ? '' : ' (' + pctText(PLAN_MILEAGE_FACTORS[weeklyMileage]) + ')');
-    mileageNote = weeklyMileage === 'standard'
-      ? 'Weekly Mileage: Standard. Uses the usual weekly mileage.'
-      : 'Weekly Mileage: ' + MILEAGE_NAMES[weeklyMileage] + '. About ' + Math.round(Math.abs(PLAN_MILEAGE_FACTORS[weeklyMileage] - 1) * 100) + '% ' +
-        (PLAN_MILEAGE_FACTORS[weeklyMileage] < 1 ? 'less' : 'more') + ' running than the standard plan. Peak week is about ' + showDist(peakMi) + '.';
-  }
+  const mileageBadge = 'Weekly Mileage: ' + LEVEL_NAMES[weeklyMileage] +
+    (weeklyMileage === 'lower' ? ' (-18%)' : weeklyMileage === 'higher' ? (capped ? ' (up to +18%)' : ' (+18%)') : '');
   const intensityBadge = 'Workout Intensity: ' + LEVEL_NAMES[workoutIntensity];
   plan.weeklyMileage = weeklyMileage;
   plan.workoutIntensity = workoutIntensity;
-  plan.targetWeeklyMiles = customPeakMi;
-  plan.peakWeeklyMi = Math.round(peakMi * 10) / 10;
   plan.filterBadges = [mileageBadge, intensityBadge, ...plan.filterBadges];
   plan.notes.unshift(
-    mileageNote,
+    weeklyMileage === 'standard'
+      ? 'Weekly Mileage: Standard. Uses the usual weekly mileage.'
+      : 'Weekly Mileage: ' + LEVEL_NAMES[weeklyMileage] + '. About 18% ' + (weeklyMileage === 'lower' ? 'less' : 'more') + ' running than the standard plan.',
     workoutIntensity === 'lower'
       ? 'Workout Intensity: Lower. Hard training sessions are replaced with easy aerobic running and relaxed strides. Scheduled races stay on the calendar.'
       : workoutIntensity === 'higher'
         ? 'Workout Intensity: Higher. Quality days use sharper, controlled efforts with easy days between them.'
         : 'Workout Intensity: Standard. Uses the usual mix of easy and quality workouts.',
   );
-  if (capped) plan.notes.push('Weekly mileage was limited to ' + showDist(capMi) + ' to stay within a safe high school range for the athlete\'s experience level.');
-  if (recoveryLimited) plan.notes.push('Recovery is low right now, so weekly mileage was not raised above the standard plan. Increase it once readiness and sleep recover.');
-  if (peakShort) plan.notes.push('The peak week is about ' + showDist(peakMi) + ', a little under the target, because weekly mileage increases by no more than about 10% per week. Add weeks or start from a higher recent mileage to get closer.');
-  if (dayCapped) plan.notes.push('Single-day runs were limited to ' + fmtMi(units === 'km' ? SINGLE_DAY_CAP_MI[exp] * KM_PER_MI : SINGLE_DAY_CAP_MI[exp]) + ' ' + unitLabel + ' for this experience level.');
+  if (capped) plan.notes.push('Higher weekly mileage was limited to keep this plan within a safe high school range for the athlete\'s experience level.');
   return plan;
 }
 
