@@ -380,23 +380,40 @@ test('single workout: standard defaults preserve the original suggestion', () =>
   assert.deepEqual(buildTrainingPlan({ ...planArgs, weeklyMileage: 'standard', workoutIntensity: 'standard' }), buildTrainingPlan(planArgs));
 });
 
-test('single workout: lower < standard < higher volume for every focus and experience', () => {
+const FIVE = ['very_low', 'low', 'standard', 'high', 'very_high'];
+const FIVE_NAMES = { very_low: 'Very Low', low: 'Low', standard: 'Standard', high: 'High', very_high: 'Very High' };
+const SINGLE_FACTORS = { very_low: 0.65, low: 0.82, standard: 1, high: 1.25, very_high: 1.55 };
+const PLAN_FACTORS = { very_low: 0.62, low: 0.80, standard: 1, high: 1.25, very_high: 1.70 };
+const DAY_CAPS = { beginner: 8, intermediate: 12, varsity: 16 };
+const WEEK_CAPS = { beginner: 35, intermediate: 52, varsity: 80 };
+const peakMiles = p => Math.max(0, ...p.weeks.map(w => w.totalKm / KM_PER_MI));
+function percentLabel(f) {
+  return (f < 1 ? '-' : '+') + Math.round(Math.abs(f - 1) * 100) + '%';
+}
+
+test('single workout: five volume levels increase for every focus and experience', () => {
   for (const units of ['mi', 'km']) {
     for (const experience of ['beginner', 'intermediate', 'varsity']) {
       for (const focus of ['auto', 'easy', 'tempo', 'interval', 'hill_repeats', 'long_run', 'shakeout']) {
         for (const intensity of LEVELS) {
           const args = { fitness: FIT, units, experience, focus, date: '2026-12-29', intensity };
-          const [lo, st, hi] = LEVELS.map(volume => suggestWorkout({ ...args, volume }));
-          const tag = [units, experience, focus, intensity].join('/');
-          assert.ok(lo.workout.distanceKm < st.workout.distanceKm && st.workout.distanceKm < hi.workout.distanceKm, tag);
-          assert.ok(close(lo.workout.distanceKm / st.workout.distanceKm, 0.8, 0.01), tag + ' lower ratio');
-          assert.ok(close(hi.workout.distanceKm / st.workout.distanceKm, 1.2, 0.01), tag + ' higher ratio');
-          for (const r of [lo, hi]) {
-            assert.ok(r.workout.warmup && r.workout.cooldown && r.workout.mainSet, tag);
-            assert.ok(r.workout.adjustmentBadges.some(b => /volume/.test(b)), tag);
-            assert.ok(r.why.some(w => /^Volume:/.test(w)), tag);
-            assert.ok(!/NaN|undefined/.test(JSON.stringify(r.workout)), tag);
-          }
+          const results = FIVE.map(volume => suggestWorkout({ ...args, volume }));
+          const standard = results[2].workout.distanceKm;
+          results.forEach((r, i) => {
+            const level = FIVE[i];
+            const tag = [units, experience, focus, intensity, level].join('/');
+            const expected = Math.min(standard * SINGLE_FACTORS[level], Math.max(standard, DAY_CAPS[experience] * KM_PER_MI));
+            assert.ok(close(r.workout.distanceKm, expected, 0.02), tag + ' distance ' + r.workout.distanceKm + ' expected ' + expected);
+            if (i > 0) assert.ok(results[i - 1].workout.distanceKm < r.workout.distanceKm, tag + ' strictly increasing');
+            if (level !== 'standard') {
+              const badge = FIVE_NAMES[level] + ' volume (' + percentLabel(SINGLE_FACTORS[level]) + ')';
+              assert.ok(r.workout.warmup && r.workout.cooldown && r.workout.mainSet, tag);
+              assert.ok(r.workout.adjustmentBadges.includes(badge), tag + ' ' + JSON.stringify(r.workout.adjustmentBadges));
+              assert.ok(r.filterBadges.includes(badge), tag);
+              assert.ok(r.why.some(w => w.startsWith('Volume: ' + FIVE_NAMES[level] + '.')), tag);
+              assert.ok(!/NaN|undefined/.test(JSON.stringify(r.workout)), tag);
+            }
+          });
         }
       }
     }
@@ -434,37 +451,41 @@ test('single workout: higher intensity never overrides recovery guardrails', () 
   assert.equal(nearby.workout.intensity, 'easy');
 });
 
-test('training plan: all 9 weekly mileage and intensity combinations are independent', () => {
+test('training plan: all 15 weekly mileage and intensity combinations are independent', () => {
   const args = { fitness: FIT, weeks: 4, phase: 'early_build', experience: 'intermediate', daysPerWeek: 5, startDate: '2026-12-28' };
   const plans = {};
-  for (const weeklyMileage of LEVELS) {
+  for (const weeklyMileage of FIVE) {
     for (const workoutIntensity of LEVELS) {
       const p = buildTrainingPlan({ ...args, weeklyMileage, workoutIntensity });
       plans[weeklyMileage + '/' + workoutIntensity] = p;
       assert.equal(p.weeks.length, 4);
       if (weeklyMileage !== 'standard' || workoutIntensity !== 'standard') {
-        assert.ok(p.filterBadges.some(b => b.startsWith('Weekly Mileage: ' + weeklyMileage[0].toUpperCase() + weeklyMileage.slice(1))));
+        const badge = 'Weekly Mileage: ' + FIVE_NAMES[weeklyMileage] + (weeklyMileage === 'standard' ? '' : ' (' + percentLabel(PLAN_FACTORS[weeklyMileage]) + ')');
+        assert.ok(p.filterBadges.includes(badge), JSON.stringify(p.filterBadges));
         assert.ok(p.filterBadges.includes('Workout Intensity: ' + workoutIntensity[0].toUpperCase() + workoutIntensity.slice(1)));
       }
     }
   }
+  assert.equal(Object.keys(plans).length, 15);
   for (const intensity of LEVELS) {
     for (let w = 0; w < 4; w++) {
-      const [lo, st, hi] = LEVELS.map(m => plans[m + '/' + intensity].weeks[w].totalKm);
-      assert.ok(lo < st && st < hi, intensity + ' week ' + (w + 1));
-      assert.ok(close(lo / st, 0.82, 0.01));
-      assert.ok(close(hi / st, 1.18, 0.01));
+      const st = plans['standard/' + intensity].weeks[w].totalKm;
+      FIVE.forEach((m, i) => {
+        const total = plans[m + '/' + intensity].weeks[w].totalKm;
+        if (i > 0) assert.ok(plans[FIVE[i - 1] + '/' + intensity].weeks[w].totalKm < total, intensity + ' ' + m + ' week ' + (w + 1));
+        assert.ok(close(total / st, PLAN_FACTORS[m], 0.01), intensity + ' ' + m + ' ratio ' + total / st);
+      });
     }
   }
-  for (const mileage of LEVELS) {
+  for (const mileage of FIVE) {
     for (let w = 0; w < 4; w++) {
       const totals = LEVELS.map(i => plans[mileage + '/' + i].weeks[w].totalKm);
       assert.ok(Math.max(...totals) - Math.min(...totals) < 0.05, 'intensity changed weekly mileage');
     }
   }
 
-  const baseWeek = plans['higher/lower'].weeks[0];
-  const sharpWeek = plans['lower/higher'].weeks[0];
+  const baseWeek = plans['very_high/lower'].weeks[0];
+  const sharpWeek = plans['very_low/higher'].weeks[0];
   const standardWeek = plans['standard/standard'].weeks[0];
   assert.ok(baseWeek.totalKm > sharpWeek.totalKm);
   assert.equal(baseWeek.days.filter(d => isHardKind(d.kind)).length, 0);
