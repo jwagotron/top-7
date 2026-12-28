@@ -294,12 +294,26 @@ Deno.serve(async (req) => {
       //   3. same user, started_at within +/-120 s and compatible sport (or distance within 5%)
       const ids = resolveGarminActivityDetailIds(raw);
       const meta = garminActivityDetailMeta(raw);
-      const userActivities = await svc.Activity.filter(
-        { user_email: detail.user_email },
-        '-started_at',
-        1000,
-      );
-      const match = matchActivityForGarminDetail(userActivities, ids, meta);
+      const candidatesById = new Map();
+      const collect = (rows) => {
+        for (const row of rows || []) if (row?.id) candidatesById.set(row.id, row);
+      };
+      const lookupIds = [...new Set([ids.canonicalActivityId, ids.summaryId].filter(Boolean).map(String))];
+      for (const lookupId of lookupIds) {
+        collect(await svc.Activity.filter({ user_email: detail.user_email, external_id: lookupId }, '-created_date', 10));
+        collect(await svc.Activity.filter({ user_email: detail.user_email, garmin_activity_id: lookupId }, '-created_date', 10));
+      }
+      let match = matchActivityForGarminDetail([...candidatesById.values()], ids, meta);
+      if (!match.activity && meta.startMs != null) {
+        const fromIso = new Date(meta.startMs - 120 * 1000).toISOString();
+        const toIso = new Date(meta.startMs + 120 * 1000).toISOString();
+        collect(await svc.Activity.filter(
+          { user_email: detail.user_email, started_at: { $gte: fromIso, $lte: toIso } },
+          '-started_at',
+          50,
+        ));
+        match = matchActivityForGarminDetail([...candidatesById.values()], ids, meta);
+      }
       let parentActivity = match.activity || null;
       if (!parentActivity && raw?.summary?.startTimeInSeconds != null) {
         const summaryNorm = normalizeGarminActivitySummary(raw.summary, ctx.conn.user_email);
