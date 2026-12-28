@@ -102,7 +102,7 @@ export default function Dashboard() {
 
   const todayWorkout = plannedWorkouts.find(w => isSameDay(parseDateOnly(w.scheduled_date), today));
   const todayCompletion = todayWorkout ? completions.find(c => c.planned_workout_id === todayWorkout.id) : null;
-  const todayDone = !!todayCompletion && todayCompletion.status !== 'skipped' ? todayCompletion.status === 'completed' || !todayCompletion.status : false;
+  const todayDone = !!todayCompletion && todayCompletion.status !== 'skipped';
 
   if (isLoading) {
     return (
