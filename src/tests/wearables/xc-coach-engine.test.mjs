@@ -358,3 +358,192 @@ test('explanations: markup is stripped so no raw <b> or HTML tags are shown', ()
   const texts = [...plan.notes, ...plan.weeks.flatMap(w => w.days.flatMap(d => [d.title, d.mainSet, d.note, d.warmup, d.cooldown]))];
   for (const t of texts) assert.ok(!/<\/?[a-z]+[^>]*>|&lt;/i.test(String(t || '')), 'markup in engine text: ' + t);
 });
+
+
+// ---------------------------------------------------------------------------
+// Volume and intensity filters
+// ---------------------------------------------------------------------------
+const LEVELS = ['lower', 'standard', 'higher'];
+const paceMid = (text) => {
+  const m = String(text).match(/(\d+):(\d{2})[–-](\d+):(\d{2})/);
+  assert.ok(m, 'missing pace range: ' + text);
+  return (Number(m[1]) * 60 + Number(m[2]) + Number(m[3]) * 60 + Number(m[4])) / 2;
+};
+
+test('single workout: standard defaults preserve the original suggestion', () => {
+  const args = { fitness: FIT, focus: 'interval', date: '2026-12-29' };
+  const base = suggestWorkout(args);
+  assert.deepEqual(suggestWorkout({ ...args, volume: 'standard', intensity: 'standard' }), base);
+  assert.deepEqual(base.filterBadges, []);
+  assert.equal(base.workout.adjustmentBadges, undefined);
+  const planArgs = { fitness: FIT, weeks: 4, startDate: '2026-12-28' };
+  assert.deepEqual(buildTrainingPlan({ ...planArgs, weeklyMileage: 'standard', workoutIntensity: 'standard' }), buildTrainingPlan(planArgs));
+});
+
+test('single workout: lower < standard < higher volume for every focus and experience', () => {
+  for (const units of ['mi', 'km']) {
+    for (const experience of ['beginner', 'intermediate', 'varsity']) {
+      for (const focus of ['auto', 'easy', 'tempo', 'interval', 'hill_repeats', 'long_run', 'shakeout']) {
+        for (const intensity of LEVELS) {
+          const args = { fitness: FIT, units, experience, focus, date: '2026-12-29', intensity };
+          const [lo, st, hi] = LEVELS.map(volume => suggestWorkout({ ...args, volume }));
+          const tag = [units, experience, focus, intensity].join('/');
+          assert.ok(lo.workout.distanceKm < st.workout.distanceKm && st.workout.distanceKm < hi.workout.distanceKm, tag);
+          assert.ok(close(lo.workout.distanceKm / st.workout.distanceKm, 0.8, 0.01), tag + ' lower ratio');
+          assert.ok(close(hi.workout.distanceKm / st.workout.distanceKm, 1.2, 0.01), tag + ' higher ratio');
+          for (const r of [lo, hi]) {
+            assert.ok(r.workout.warmup && r.workout.cooldown && r.workout.mainSet, tag);
+            assert.ok(r.workout.adjustmentBadges.some(b => /volume/.test(b)), tag);
+            assert.ok(r.why.some(w => /^Volume:/.test(w)), tag);
+            assert.ok(!/NaN|undefined/.test(JSON.stringify(r.workout)), tag);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('single workout: intensity changes effort and repeats without changing distance', () => {
+  for (const experience of ['beginner', 'intermediate', 'varsity']) {
+    for (const focus of ['easy', 'tempo', 'interval', 'long_run', 'shakeout']) {
+      const [lo, st, hi] = LEVELS.map(intensity => suggestWorkout({ fitness: FIT, experience, focus, date: '2026-12-29', intensity }));
+      const tag = experience + '/' + focus;
+      assert.ok(paceMid(lo.workout.targetPace) > paceMid(st.workout.targetPace), tag + ' lower pace');
+      assert.ok(paceMid(st.workout.targetPace) > paceMid(hi.workout.targetPace), tag + ' higher pace');
+      assert.equal(lo.workout.distanceKm, st.workout.distanceKm, tag);
+      assert.equal(hi.workout.distanceKm, st.workout.distanceKm, tag);
+      assert.ok(lo.why.some(w => /^Intensity: Lower/.test(w)), tag);
+      assert.ok(hi.why.some(w => /^Intensity: Higher/.test(w)), tag);
+    }
+    const [lo, st, hi] = LEVELS.map(intensity => suggestWorkout({ fitness: FIT, experience, focus: 'interval', date: '2026-12-29', intensity }).workout);
+    const reps = w => Number(w.mainSet.match(/^(\d+) ×/)[1]);
+    assert.ok(reps(lo) < reps(st), experience + ' fewer sharp intervals');
+    assert.ok(reps(hi) >= reps(st), experience + ' higher intervals');
+    assert.match(hi.mainSet, /300m easy jog/);
+    const hills = LEVELS.map(intensity => suggestWorkout({ fitness: FIT, experience, focus: 'hill_repeats', date: '2026-12-29', intensity }).workout);
+    assert.ok(reps(hills[0]) < reps(hills[1]) && reps(hills[1]) < reps(hills[2]), experience + ' hills');
+  }
+});
+
+test('single workout: higher intensity never overrides recovery guardrails', () => {
+  const r = suggestWorkout({ fitness: FIT, focus: 'interval', date: '2026-12-29', volume: 'higher', intensity: 'higher', context: { readinessScore: 40 } });
+  assert.equal(r.workout.kind, 'recovery');
+  assert.ok(r.why.some(w => /protect recovery/.test(w)));
+  const nearby = suggestWorkout({ fitness: FIT, focus: 'tempo', date: '2026-12-29', intensity: 'higher', recentPlanned: [{ scheduled_date: '2026-12-28', run_type: 'interval' }] });
+  assert.equal(nearby.workout.kind, 'easy');
+  assert.equal(nearby.workout.intensity, 'easy');
+});
+
+test('training plan: all 9 weekly mileage and intensity combinations are independent', () => {
+  const args = { fitness: FIT, weeks: 4, phase: 'early_build', experience: 'intermediate', daysPerWeek: 5, startDate: '2026-12-28' };
+  const plans = {};
+  for (const weeklyMileage of LEVELS) {
+    for (const workoutIntensity of LEVELS) {
+      const p = buildTrainingPlan({ ...args, weeklyMileage, workoutIntensity });
+      plans[weeklyMileage + '/' + workoutIntensity] = p;
+      assert.equal(p.weeks.length, 4);
+      if (weeklyMileage !== 'standard' || workoutIntensity !== 'standard') {
+        assert.ok(p.filterBadges.some(b => b.startsWith('Weekly Mileage: ' + weeklyMileage[0].toUpperCase() + weeklyMileage.slice(1))));
+        assert.ok(p.filterBadges.includes('Workout Intensity: ' + workoutIntensity[0].toUpperCase() + workoutIntensity.slice(1)));
+      }
+    }
+  }
+  for (const intensity of LEVELS) {
+    for (let w = 0; w < 4; w++) {
+      const [lo, st, hi] = LEVELS.map(m => plans[m + '/' + intensity].weeks[w].totalKm);
+      assert.ok(lo < st && st < hi, intensity + ' week ' + (w + 1));
+      assert.ok(close(lo / st, 0.82, 0.01));
+      assert.ok(close(hi / st, 1.18, 0.01));
+    }
+  }
+  for (const mileage of LEVELS) {
+    for (let w = 0; w < 4; w++) {
+      const totals = LEVELS.map(i => plans[mileage + '/' + i].weeks[w].totalKm);
+      assert.ok(Math.max(...totals) - Math.min(...totals) < 0.05, 'intensity changed weekly mileage');
+    }
+  }
+
+  const baseWeek = plans['higher/lower'].weeks[0];
+  const sharpWeek = plans['lower/higher'].weeks[0];
+  const standardWeek = plans['standard/standard'].weeks[0];
+  assert.ok(baseWeek.totalKm > sharpWeek.totalKm);
+  assert.equal(baseWeek.days.filter(d => isHardKind(d.kind)).length, 0);
+  assert.ok(baseWeek.days.some(d => d.kind === 'strides'));
+  assert.equal(sharpWeek.days.filter(d => isHardKind(d.kind)).length, 2);
+  for (const kind of ['tempo', 'interval']) {
+    const sharp = sharpWeek.days.find(d => d.kind === kind);
+    const normal = standardWeek.days.find(d => d.kind === kind);
+    assert.ok(sharp && normal);
+    assert.ok(paceMid(sharp.targetPace) < paceMid(normal.targetPace), kind + ' sharper pace');
+  }
+});
+
+test('training plan: mileage and intensity compose with days off and skipped types', () => {
+  let checked = 0;
+  const violations = [];
+  const scenarios = [
+    { excludedDays: [], excludedTypes: [], daysPerWeek: 5, raceDay: 'none' },
+    { excludedDays: [0], excludedTypes: ['tempo'], daysPerWeek: 5, raceDay: 'saturday' },
+    { excludedDays: [0, 3], excludedTypes: ['intervals', 'strides'], daysPerWeek: 6, raceDay: 'wednesday' },
+    { excludedDays: [0, 1, 2, 3, 4], excludedTypes: ['tempo', 'intervals', 'long', 'strides'], daysPerWeek: 4, raceDay: 'sunday' },
+    { excludedDays: [0, 1, 2, 3, 4, 5, 6], excludedTypes: [], daysPerWeek: 4, raceDay: 'none' },
+  ];
+  for (const weeklyMileage of LEVELS) for (const workoutIntensity of LEVELS) {
+    for (const phase of ['summer_base', 'early_build', 'mid_season', 'championship_taper']) {
+      for (const experience of ['beginner', 'intermediate', 'varsity']) {
+        for (const scenario of scenarios) {
+          const args = { fitness: FIT, weeks: 4, phase, experience, startDate: '2026-12-28', ...scenario };
+          const p = buildTrainingPlan({ ...args, weeklyMileage, workoutIntensity });
+          const tag = [weeklyMileage, workoutIntensity, phase, experience, scenarios.indexOf(scenario)].join('/');
+          const skip = normalizeExcludedTypes(scenario.excludedTypes);
+          const flat = p.weeks.flatMap(w => w.days);
+          checked++;
+          const fail = msg => { if (violations.length < 20) violations.push(tag + ': ' + msg); };
+          p.weeks.forEach((w, wi) => {
+            if (w.days.length !== 7) fail('week length');
+            const total = w.days.reduce((a, d) => a + (d.distanceKm || 0), 0);
+            if (!close(total, w.totalKm, 0.02)) fail('weekly total mismatch');
+            if (wi > 0 && p.weeks[wi - 1].totalKm > 0 && w.totalKm > p.weeks[wi - 1].totalKm * 1.10 + 0.001) fail('weekly ramp');
+            for (const d of w.days) {
+              if (scenario.excludedDays.includes(jsDay(d.date)) && (!d.rest || d.distanceKm !== 0)) fail('run on day off');
+              if (skip.includes(d.kind)) fail('skipped type ' + d.kind);
+              if (!Number.isFinite(d.distanceKm) || d.distanceKm < 0) fail('invalid distance');
+              if (d.kind === 'long_run' && d.distanceKm > total * 0.27 + 1e-6) fail('long run share');
+              if (workoutIntensity === 'lower' && isHardKind(d.kind) && d.kind !== 'race') fail('hard day in lower intensity');
+            }
+            const hard = w.days.filter(d => isHardKind(d.kind)).length;
+            if (hard > 2) fail('too many hard days');
+            if (experience === 'beginner' && hard > 1 && !w.days.some(d => d.kind === 'race')) fail('beginner hard days');
+          });
+          for (let i = 1; i < flat.length; i++) {
+            const crossesWeek = i % 7 === 0;
+            const adjusted = weeklyMileage !== 'standard' || workoutIntensity !== 'standard';
+            if ((!crossesWeek || adjusted) && isHardKind(flat[i].kind) && isHardKind(flat[i - 1].kind)) fail('back-to-back hard days');
+          }
+          for (const badge of filterBadges(scenario.excludedDays, scenario.excludedTypes)) {
+            if (!p.filterBadges.includes(badge)) fail('missing badge ' + badge);
+          }
+        }
+      }
+    }
+  }
+  assert.equal(checked, 540);
+  assert.deepEqual(violations, []);
+});
+
+test('training plan: higher mileage respects experience caps and low recovery stays gentle', () => {
+  for (const [experience, cap] of [['beginner', 25], ['intermediate', 40], ['varsity', 55]]) {
+    const p = buildTrainingPlan({ fitness: FIT, weeks: 4, experience, startDate: '2026-12-28', weeklyMileage: 'higher', workoutIntensity: 'higher', context: { avgWeeklyMi: cap - 2, readinessScore: 35 } });
+    const usual = buildTrainingPlan({ fitness: FIT, weeks: 4, experience, startDate: '2026-12-28', context: { avgWeeklyMi: cap - 2, readinessScore: 35 } });
+    p.weeks.forEach((w, i) => {
+      const limit = Math.max(cap, usual.weeks[i].totalKm / KM_PER_MI);
+      assert.ok(w.totalKm / KM_PER_MI <= limit + 0.02, experience + ' cap ' + w.totalKm / KM_PER_MI);
+    });
+    assert.ok(close(p.weeks[0].totalKm / KM_PER_MI, cap, 0.02), experience + ' first week capped');
+    assert.ok(p.notes.some(n => /limited/.test(n)));
+    const standard = buildTrainingPlan({ fitness: FIT, weeks: 1, experience, startDate: '2026-12-28', context: { avgWeeklyMi: cap - 2, readinessScore: 35 } });
+    const first = standard.weeks[0].days.findIndex(d => !d.rest);
+    if (standard.weeks[0].days[first].kind === 'recovery') assert.equal(p.weeks[0].days[first].kind, 'recovery');
+  }
+});
+

@@ -497,6 +497,170 @@ export function stripMarkup(text) {
   return t.replace(/[ \t]{2,}/g, ' ').trim();
 }
 
+// ---------------------------------------------------------------------------
+// Coach volume and intensity adjustments
+// ---------------------------------------------------------------------------
+function normalizeLevel(value) {
+  const v = String(value ?? '').trim().toLowerCase();
+  return v === 'lower' || v === 'higher' ? v : 'standard';
+}
+const LEVEL_NAMES = { lower: 'Lower', standard: 'Standard', higher: 'Higher' };
+const HS_WEEKLY_CAP_MI = { beginner: 25, intermediate: 40, varsity: 55 };
+
+function adjustedPace(zones, key, intensity, units) {
+  const z = zoneOf(zones, key);
+  if (!z) return '';
+  if (intensity === 'standard') return z.display;
+  const mid = Math.round((z.fastSec + z.slowSec) / 2);
+  return formatPaceRange(intensity === 'lower'
+    ? { fastSec: mid, slowSec: z.slowSec }
+    : { fastSec: z.fastSec, slowSec: mid }, units);
+}
+
+function fineDist(km) { return Math.round(km * 100) / 100; }
+
+/** Rewrite an adjusted workout so its instructions match its distance and effort. */
+function prescribeAdjustedWorkout(base, { distanceKm, intensity = 'standard', zones, units, experience, skipTypes = new Set(), protectedRecovery = false }) {
+  if (!base || base.rest || base.kind === 'race' || !(base.distanceKm > 0)) return { ...base };
+  const exp = normalizeExperience(experience);
+  const w = { ...base, distanceKm: distanceKm === base.distanceKm ? base.distanceKm : fineDist(distanceKm) };
+  const level = protectedRecovery ? 'lower' : intensity;
+  const p = (key) => adjustedPace(zones, key, level, units);
+  const easy = paceText(zones, 'easy');
+  const ratio = Math.min(1.5, Math.max(0.5, w.distanceKm / base.distanceKm));
+  const lower = level === 'lower';
+  const higher = level === 'higher';
+
+  const structured = ['tempo', 'interval', 'hill_repeats', 'fartlek'].includes(w.kind);
+  let warm = 0;
+  if (structured) {
+    warm = mi(w.kind === 'fartlek' ? 1 : w.kind === 'tempo' ? (exp === 'beginner' ? 1 : 1.5) : 1.5);
+    // Keep warm-up and cool-down unchanged unless a short session needs a modest trim.
+    const originalWarm = warm;
+    warm = Math.min(warm, w.distanceKm * 0.3);
+    if (warm === originalWarm && !(skipTypes.has('strides') && /strides/.test(base.warmup || ''))) {
+      w.warmup = base.warmup;
+      w.cooldown = base.cooldown;
+    } else {
+    const warmText = distLabel(warm, units);
+    w.warmup = warmText + ' easy jog at ' + easy + (lower || skipTypes.has('strides') ? ', plus dynamic drills.' : ', plus dynamic drills and 4 relaxed strides.');
+    w.cooldown = warmText + ' easy jog at ' + easy + '.';
+    }
+  }
+  const mainKm = Math.max(0, w.distanceKm - warm * 2);
+
+  switch (w.kind) {
+    case 'tempo': {
+      // Standard intensity keeps the original proportion of tempo work.
+      const originalTempo = mi(exp === 'beginner' ? 1.5 : exp === 'varsity' ? 3 : 2);
+      let tempoKm = level === 'standard'
+        ? originalTempo * ratio
+        : Math.min(mainKm, originalTempo * ratio * (lower ? 0.7 : 1.15));
+      tempoKm = Math.min(tempoKm, mainKm);
+      w.targetPace = p('tempo');
+      if (lower) {
+        w.mainSet = '2 × ' + distLabel(tempoKm / 2, units) + ' at gentle tempo pace ' + w.targetPace + ' with 2 minutes easy jog between. Fill any remaining distance with easy running.';
+      } else if (higher) {
+        w.mainSet = (exp === 'beginner' ? '2 × ' + distLabel(tempoKm / 2, units) + ' at tempo pace ' + w.targetPace + ' with 1 minute easy jog between.' : distLabel(tempoKm, units) + ' continuous at the quicker end of tempo pace ' + w.targetPace + '.') + ' Fill any remaining distance with easy running.';
+      } else {
+        w.mainSet = (exp === 'beginner'
+          ? '2 × ' + distLabel(tempoKm / 2, units) + ' at tempo pace ' + w.targetPace + ' with 2 minutes easy jog between.'
+          : distLabel(tempoKm, units) + ' at tempo pace ' + w.targetPace + ' (comfortably hard).') + ' Fill any remaining distance with easy running.';
+      }
+      break;
+    }
+    case 'interval': {
+      const baseReps = exp === 'beginner' ? 4 : exp === 'varsity' ? 6 : 5;
+      let reps = Math.max(2, Math.round(baseReps * ratio));
+      const repM = lower ? 600 : 800;
+      const recoveryM = lower ? 400 : higher ? 300 : 400;
+      if (lower) reps = Math.max(1, reps - 2);
+      const fits = Math.max(1, Math.floor((mainKm * 1000 + 50) / (repM + recoveryM)));
+      if (higher && reps + 1 <= fits) reps += 1;
+      reps = Math.min(reps, fits);
+      w.targetPace = lower ? p('tempo') : p('interval');
+      if (lower) {
+        w.intensity = 'moderate';
+        w.mainSet = reps + ' × ' + repM + 'm at controlled tempo pace ' + w.targetPace + ' with ' + recoveryM + 'm easy jog recovery between reps. Fill any remaining distance with easy running.';
+      } else {
+        w.mainSet = reps + ' × ' + repM + 'm at interval pace ' + w.targetPace + ' with ' + recoveryM + 'm easy jog recovery between reps. Fill any remaining distance with easy running.';
+      }
+      break;
+    }
+    case 'hill_repeats': {
+      const baseReps = exp === 'beginner' ? 6 : exp === 'varsity' ? 10 : 8;
+      let reps = Math.max(2, Math.round(baseReps * ratio));
+      if (lower) reps = Math.max(1, reps - 2);
+      if (higher) reps = Math.min(exp === 'beginner' ? 8 : 12, reps + 1);
+      reps = Math.min(reps, Math.max(1, Math.floor(mainKm / mi(0.15))));
+      w.targetPace = lower ? 'Moderate effort (by feel)' : higher ? 'Strong but controlled effort (by feel)' : 'Hard effort (by feel)';
+      if (lower) w.intensity = 'moderate';
+      w.mainSet = reps + ' × ' + (lower ? '30–40' : '45–60') + ' seconds up a moderate hill at ' +
+        (lower ? 'moderate effort' : higher ? 'strong but controlled effort' : 'strong effort') +
+        (higher ? ', jog back down to recover.' : ', jog or walk back down to recover fully.') +
+        ' Fill any remaining distance with easy running.';
+      break;
+    }
+    case 'fartlek': {
+      const baseReps = exp === 'beginner' ? 6 : 8;
+      let reps = Math.max(2, Math.round(baseReps * ratio));
+      if (lower) reps = Math.max(1, reps - 2);
+      if (higher) reps = Math.min(exp === 'beginner' ? 8 : 10, reps + 1);
+      const easyZone = zoneOf(zones, 'easy');
+      const easySecKm = easyZone ? ((easyZone.fastSec + easyZone.slowSec) / 2) / (units === 'km' ? 1 : KM_PER_MI) : 360;
+      const recoveryMin = lower ? 3 : higher ? 1 : 2;
+      const availableSec = mainKm * easySecKm;
+      const fittingReps = Math.max(1, Math.floor((availableSec + recoveryMin * 60) / (60 + recoveryMin * 60)));
+      reps = Math.min(reps, fittingReps);
+      w.targetPace = (lower ? p('steady') : p('tempo')) + ' surges';
+      w.mainSet = reps + ' × 1 minute at ' + (lower ? 'steady' : 'tempo') + ' pace ' + (lower ? p('steady') : p('tempo')) +
+        ', with ' + (lower ? '3 minutes' : higher ? '1 minute' : '2 minutes') + ' easy jogging between. Fill any remaining distance with easy running.';
+      break;
+    }
+    case 'strides': {
+      const baseReps = exp === 'beginner' ? 4 : 6;
+      let reps = Math.max(2, Math.round(baseReps * Math.min(1.25, Math.max(0.8, ratio))));
+      if (lower) reps = Math.max(2, Math.min(reps, 4) - (exp === 'beginner' ? 1 : 0));
+      if (higher) reps = Math.min(8, reps + 1);
+      w.targetPace = p('easy');
+      w.mainSet = 'Run ' + distLabel(w.distanceKm, units) + ' easy at ' + w.targetPace + ', including ' + reps + ' × 20-second strides at ' + p('rep') + ' (fast but relaxed), walking back to recover fully.';
+      if (lower) w.mainSet = 'Run ' + distLabel(w.distanceKm, units) + ' easy at ' + w.targetPace + ', including ' + reps + ' × 20-second relaxed strides at ' + paceText(zones, 'steady') + ', walking back to recover fully.';
+      break;
+    }
+    case 'shakeout': {
+      w.targetPace = p('easy');
+      const noStrides = skipTypes.has('strides');
+      if (noStrides) w.mainSet = 'Short easy run of ' + distLabel(w.distanceKm, units) + ' at ' + w.targetPace + '. Stay relaxed.';
+      else if (lower) w.mainSet = 'Short easy run of ' + distLabel(w.distanceKm, units) + ' at ' + w.targetPace + ', then 3 × 20-second relaxed strides.';
+      else if (higher) w.mainSet = 'Short easy run of ' + distLabel(w.distanceKm, units) + ' at ' + w.targetPace + ', then 4 × 20-second strides and 3 × 1-minute pickups at race effort, with full easy recovery.';
+      else w.mainSet = 'Short easy run of ' + distLabel(w.distanceKm, units) + ' at ' + w.targetPace + ', then 4 × 20-second strides and 2 × 1-minute pickups at race effort.';
+      break;
+    }
+    case 'recovery':
+      w.targetPace = adjustedPace(zones, 'easy', 'lower', units);
+      w.mainSet = 'Run ' + distLabel(w.distanceKm, units) + ' very easy at ' + w.targetPace + ' or slower. Walk breaks are OK.';
+      break;
+    case 'long_run':
+      w.targetPace = lower ? p('easy') : higher ? p('steady') : base.targetPace;
+      w.mainSet = 'Run ' + distLabel(w.distanceKm, units) + (lower
+        ? ' very relaxed at ' + w.targetPace + '. Keep it conversational the whole way.'
+        : higher
+          ? ' mostly easy, finishing the last part at relaxed steady pace ' + w.targetPace + '. Keep it controlled.'
+          : ' steady and easy at ' + w.targetPace + '. Keep it conversational the whole way.');
+      break;
+    case 'easy':
+    default:
+      w.targetPace = p('easy');
+      w.mainSet = 'Run ' + distLabel(w.distanceKm, units) + (lower
+        ? ' very relaxed at ' + w.targetPace + '. Walk breaks are OK.'
+        : higher
+          ? ' at the quicker end of easy pace ' + w.targetPace + '. Full sentences should still be possible.'
+          : ' easy and conversational at ' + w.targetPace + '. Full sentences should be possible.');
+  }
+  return w;
+}
+
+
 /**
  * Mode A: suggest one workout.
  * recentPlanned: planned workouts for this athlete [{ scheduled_date, run_type }]
@@ -504,6 +668,7 @@ export function stripMarkup(text) {
 export function suggestWorkout({
   fitness, units = 'mi', focus = 'auto', date, experience = 'intermediate', phase = 'early_build',
   context = {}, recentPlanned = [], excludedTypes = [], excludedDays = [],
+  volume = 'standard', intensity = 'standard',
 } = {}) {
   if (!fitness || !Number.isFinite(fitness.vdot)) return null;
   const exp = normalizeExperience(experience);
@@ -582,8 +747,38 @@ export function suggestWorkout({
     watchFor.push('For a first-year runner, keep intervals relaxed and stop a rep early if form breaks down.');
   }
 
-  const workout = buildWorkout({ kind, date: day, zones, units, experience: exp, weeklyKm, phase });
-  const why = [];
+  const vol = normalizeLevel(volume);
+  const inten = normalizeLevel(intensity);
+  let workout = buildWorkout({ kind, date: day, zones, units, experience: exp, weeklyKm, phase });
+  const adjustmentNotes = [];
+  const adjustmentBadges = [];
+  if ((vol !== 'standard' || inten !== 'standard') && workout && !workout.rest) {
+    const factor = vol === 'lower' ? 0.8 : vol === 'higher' ? 1.2 : 1;
+    const protect = downgraded || guard.lowRecovery;
+    const originalKm = workout.distanceKm;
+    workout = prescribeAdjustedWorkout(workout, {
+      distanceKm: originalKm * factor, intensity: inten, zones, units, experience: exp,
+      skipTypes, protectedRecovery: protect && inten === 'higher',
+    });
+    if (vol !== 'standard') {
+      adjustmentBadges.push(LEVEL_NAMES[vol] + ' volume (' + (vol === 'lower' ? '-20%' : '+20%') + ')');
+      adjustmentNotes.push('Volume: ' + LEVEL_NAMES[vol] + '. Distance changed from ' + distLabel(originalKm, units) + ' to ' + distLabel(workout.distanceKm, units) + ' (' + (vol === 'lower' ? 'about 20% less' : 'about 20% more') + '), keeping a sensible warm-up and cool-down.');
+    }
+    if (inten !== 'standard') {
+      adjustmentBadges.push(LEVEL_NAMES[inten] + ' intensity');
+      if (protect && inten === 'higher') {
+        adjustmentNotes.push('Intensity: Higher was requested, but this workout stays gentle to protect recovery.');
+      } else {
+        adjustmentNotes.push(inten === 'lower'
+          ? 'Intensity: Lower. The effort is gentler, with slower paces and fewer hard repeats.'
+          : 'Intensity: Higher. The effort is a little sharper, staying within safe paces for high school cross country.');
+      }
+    }
+    workout.adjustmentBadges = adjustmentBadges;
+    workout.volume = vol;
+    workout.intensityLevel = inten;
+  }
+  const why = [...adjustmentNotes];
   if (focus === 'auto') why.push('Auto-Recommend chose this because: ' + autoReason);
   if (downgraded) why.push('The requested ' + (WORKOUT_FOCUSES.find(f => f.key === requestedKind)?.label || requestedKind) + ' session was changed to protect recovery.');
   why.push(workout.note);
@@ -591,7 +786,7 @@ export function suggestWorkout({
   why.push('Target paces come from ' + src + ', which gives a fitness score (VDOT) of about ' + fitness.vdot.toFixed(1) + '.');
 
   for (const n of filterNotes) watchFor.push(n);
-  return { workout, zones, why, watchFor, downgraded, requestedKind, guardrail: guard, fitness, filterBadges: filterBadges(excludedDays, excludedTypes) };
+  return { workout, zones, why, watchFor, downgraded, requestedKind, guardrail: guard, fitness, filterBadges: [...adjustmentBadges, ...filterBadges(excludedDays, excludedTypes)], volume: vol, intensity: inten };
 }
 
 // ---------------------------------------------------------------------------
@@ -643,9 +838,10 @@ function weeklyTargetsMi({ startMi, weeks, phase, exp }) {
  * Mode B: build a 1, 2 or 4 week plan starting on the Monday of startDate's week
  * (or startDate if it is a Monday). Returns weeks with day-by-day workouts.
  */
-export function buildTrainingPlan({
+function buildBaseTrainingPlan({
   fitness, units = 'mi', weeks = 4, phase = 'early_build', experience = 'intermediate',
   daysPerWeek = 5, raceDay = null, startDate, context = {}, excludedDays = [], excludedTypes = [],
+  workoutIntensity = 'standard',
 } = {}) {
   if (!fitness || !Number.isFinite(fitness.vdot)) return null;
   const exp = normalizeExperience(experience);
@@ -730,8 +926,12 @@ export function buildTrainingPlan({
     if (slots[0] === 'easy' && effectiveDpw >= 5) slots[0] = 'strides';
 
     // Coach filters: never schedule a skipped workout type; substitute easy aerobic running.
+    const skippedQualityDays = new Set();
     for (let d = 0; d < 7; d++) {
-      if (skipTypes.has(slots[d])) slots[d] = 'easy';
+      if (skipTypes.has(slots[d])) {
+        skippedQualityDays.add(d);
+        slots[d] = 'easy';
+      }
     }
     // Days off are always rest days.
     for (let d = 0; d < 7; d++) {
@@ -742,6 +942,56 @@ export function buildTrainingPlan({
     if (w === 0 && guard.lowRecovery) {
       const firstRun = pattern[0];
       if (isHardKind(slots[firstRun])) slots[firstRun] = 'recovery';
+    }
+
+    // Intensity filter: lower replaces hard training with aerobic running;
+    // higher adds or upgrades quality work only where it remains safe.
+    if (workoutIntensity === 'lower') {
+      let converted = 0;
+      for (let d = 0; d < 7; d++) {
+        if (isHardKind(slots[d]) && slots[d] !== 'race') {
+          slots[d] = !skipTypes.has('strides') && converted % 2 === 0 ? 'strides' : 'easy';
+          converted++;
+        }
+      }
+    } else if (workoutIntensity === 'higher') {
+      const protectedWeek = w === 0 && guard.lowRecovery;
+      const finalTaper = ph === 'championship_taper' && w === nWeeks - 1;
+      const previousHard = w > 0 && isHardKind(planWeeks[w - 1].days[6].kind);
+      const adjacent = (d) => (d === 0 ? previousHard : isHardKind(slots[d - 1])) || (d < 6 && isHardKind(slots[d + 1]));
+
+      if (!protectedWeek) {
+        for (let d = 0; d < 7; d++) {
+          if (slots[d] === 'fartlek' && exp !== 'beginner') {
+            if (!skipTypes.has('interval')) slots[d] = 'interval';
+            else if (!skipTypes.has('tempo')) slots[d] = 'tempo';
+          }
+        }
+      }
+      if (!protectedWeek && !finalTaper && raceThisWeek == null) {
+        const maxHard = EXPERIENCE_LEVELS[exp].hardDays;
+        let choices = exp === 'beginner'
+          ? ['fartlek']
+          : ['tempo', 'interval'].filter(k => !skipTypes.has(k));
+        if (exp === 'beginner' && skipTypes.has('tempo') && skipTypes.has('interval')) choices = [];
+        // Do not add replacement hard sessions on days whose workout was skipped.
+        const order = [1, 3, 4, 0, 2, 5, 6];
+        for (const d of order) {
+          const hard = Object.values(slots).filter(k => isHardKind(k)).length;
+          if (hard >= maxHard || !choices.length) break;
+          if (skippedQualityDays.has(d)) continue;
+          if (slots[d] !== 'easy' && slots[d] !== 'strides') continue;
+          if (offDays.has(engineToJsDay(d)) || adjacent(d)) continue;
+          const choice = choices.find(k => !Object.values(slots).includes(k)) || choices[0];
+          slots[d] = choice;
+        }
+      }
+    }
+
+    // Keep adjusted plans separated across week boundaries as well.
+    if (workoutIntensity !== 'standard' && w > 0 && isHardKind(planWeeks[w - 1].days[6].kind) &&
+        isHardKind(slots[0]) && slots[0] !== 'race') {
+      slots[0] = 'easy';
     }
 
     // Build workouts, then scale distances to weekly target.
@@ -826,6 +1076,123 @@ export function buildTrainingPlan({
   if (raceIdx != null && offDays.has(engineToJsDay(raceIdx)) && (ph === 'mid_season' || ph === 'championship_taper')) notes.push('The chosen race day is marked as a day off, so no race was scheduled.');
 
   return { weeks: planWeeks, zones, phase: ph, experience: exp, daysPerWeek: effectiveDpw, requestedDaysPerWeek: dayChoice.requested, notes, guardrail: guard, fitness, units, filterBadges: fBadges, excludedDays: [...offDays], excludedTypes: [...skipTypes] };
+}
+
+
+/** Apply independent weekly-mileage and intensity choices to a training plan. */
+export function buildTrainingPlan(options = {}) {
+  const weeklyMileage = normalizeLevel(options.weeklyMileage);
+  const workoutIntensity = normalizeLevel(options.workoutIntensity);
+  if (weeklyMileage === 'standard' && workoutIntensity === 'standard') {
+    return buildBaseTrainingPlan({ ...options, workoutIntensity: 'standard' });
+  }
+  const reference = buildBaseTrainingPlan({ ...options, workoutIntensity: 'standard' });
+  if (!reference) return null;
+  const plan = workoutIntensity === 'standard'
+    ? reference
+    : buildBaseTrainingPlan({ ...options, workoutIntensity });
+  const { zones, units, experience: exp, phase: ph } = plan;
+  const skipTypes = new Set(plan.excludedTypes);
+  const factor = weeklyMileage === 'lower' ? 0.82 : weeklyMileage === 'higher' ? 1.18 : 1;
+  const capKm = mi(HS_WEEKLY_CAP_MI[exp]);
+  let capped = false;
+
+  plan.weeks.forEach((week, wi) => {
+    const ref = reference.weeks[wi];
+    let desired = ref.totalKm * factor;
+    if (weeklyMileage === 'higher' && desired > capKm) {
+      desired = Math.max(ref.totalKm, capKm);
+      capped = true;
+    }
+    const prev = wi > 0 ? plan.weeks[wi - 1].totalKm : 0;
+    if (prev > 0) desired = Math.min(desired, Math.floor(prev * 1.10 * 100) / 100);
+
+    const days = week.days;
+    const races = days.filter(d => !d.rest && d.kind === 'race');
+    const movable = days.filter(d => !d.rest && d.kind !== 'race' && d.distanceKm > 0);
+    const fixed = races.reduce((a, d) => a + d.distanceKm, 0);
+    const movableKm = movable.reduce((a, d) => a + d.distanceKm, 0);
+
+    if (movableKm > 0) {
+      const available = Math.max(0, desired - fixed);
+      for (const d of movable) d.distanceKm = fineDist(d.distanceKm / movableKm * available);
+
+      // Keep the long run at or below a quarter of the week's mileage.
+      for (const d of movable.filter(x => x.kind === 'long_run')) {
+        const limit = Math.floor(desired * 0.25 * 100) / 100;
+        if (d.distanceKm > limit) {
+          const excess = d.distanceKm - limit;
+          d.distanceKm = limit;
+          const others = movable.filter(x => x !== d);
+          const preferred = others.filter(x => x.kind === 'easy' || x.kind === 'strides' || x.kind === 'recovery');
+          const recipients = preferred.length ? preferred : others;
+          if (recipients.length) {
+            recipients[0].distanceKm = fineDist(recipients[0].distanceKm + excess);
+          }
+        }
+      }
+      // Correct small rounding differences without increasing the long run.
+      let total = days.reduce((a, d) => a + (d.distanceKm || 0), 0);
+      const diff = fineDist(desired - total);
+      const correction = movable.find(d => d.kind === 'easy') || movable.find(d => d.kind !== 'long_run') || movable[0];
+      if (correction && correction.distanceKm + diff > 0) {
+        if (correction.kind !== 'long_run' || diff < 0) correction.distanceKm = fineDist(correction.distanceKm + diff);
+      }
+      total = days.reduce((a, d) => a + (d.distanceKm || 0), 0);
+      if (prev > 0 && total > prev * 1.10) {
+        const trim = [...movable].sort((a, b) => b.distanceKm - a.distanceKm)[0];
+        trim.distanceKm = fineDist(Math.max(0, trim.distanceKm - Math.ceil((total - prev * 1.10) * 100) / 100));
+      }
+    }
+
+    week.totalKm = fineDist(days.reduce((a, d) => a + (d.distanceKm || 0), 0));
+    week.targetMi = ref.targetMi * (ref.totalKm > 0 ? week.totalKm / ref.totalKm : factor);
+    week.changePct = prev ? Math.round((week.totalKm / prev - 1) * 100) : null;
+
+    week.days = days.map(d => {
+      if (d.rest || d.kind === 'race') return d;
+      const base = buildWorkout({ kind: d.kind, date: d.date, zones, units, experience: exp, weeklyKm: week.totalKm, phase: ph });
+      const protect = wi === 0 && plan.guardrail.lowRecovery && workoutIntensity === 'higher' && !isHardKind(d.kind);
+      const out = prescribeAdjustedWorkout(base, {
+        distanceKm: d.distanceKm,
+        intensity: isHardKind(d.kind) || workoutIntensity === 'lower' ? workoutIntensity : 'standard',
+        zones, units, experience: exp, skipTypes,
+        protectedRecovery: protect,
+      });
+      out.weekday = d.weekday;
+      out.weeklyMileage = weeklyMileage;
+      out.intensityLevel = workoutIntensity;
+      return out;
+    });
+
+    const hardCount = week.days.filter(d => isHardKind(d.kind)).length;
+    const badges = [];
+    if (week.changePct == null) badges.push(reference.weeks[0].badges[0]);
+    else if (week.changePct > 0) badges.push('+' + week.changePct + '% ' + (week.changePct <= 10 ? 'safe ramp' : 'check ramp'));
+    else if (week.changePct < 0) badges.push(week.changePct + '% ' + (ph === 'championship_taper' ? 'taper' : 'easier week'));
+    else badges.push('Holds steady');
+    badges.push(hardCount + ' quality day' + (hardCount === 1 ? '' : 's') + (week.days.some(d => d.kind === 'long_run') ? ' + 1 long run' : ''));
+    week.badges = badges;
+  });
+
+  const mileageBadge = 'Weekly Mileage: ' + LEVEL_NAMES[weeklyMileage] +
+    (weeklyMileage === 'lower' ? ' (-18%)' : weeklyMileage === 'higher' ? (capped ? ' (up to +18%)' : ' (+18%)') : '');
+  const intensityBadge = 'Workout Intensity: ' + LEVEL_NAMES[workoutIntensity];
+  plan.weeklyMileage = weeklyMileage;
+  plan.workoutIntensity = workoutIntensity;
+  plan.filterBadges = [mileageBadge, intensityBadge, ...plan.filterBadges];
+  plan.notes.unshift(
+    weeklyMileage === 'standard'
+      ? 'Weekly Mileage: Standard. Uses the usual weekly mileage.'
+      : 'Weekly Mileage: ' + LEVEL_NAMES[weeklyMileage] + '. About 18% ' + (weeklyMileage === 'lower' ? 'less' : 'more') + ' running than the standard plan.',
+    workoutIntensity === 'lower'
+      ? 'Workout Intensity: Lower. Hard training sessions are replaced with easy aerobic running and relaxed strides. Scheduled races stay on the calendar.'
+      : workoutIntensity === 'higher'
+        ? 'Workout Intensity: Higher. Quality days use sharper, controlled efforts with easy days between them.'
+        : 'Workout Intensity: Standard. Uses the usual mix of easy and quality workouts.',
+  );
+  if (capped) plan.notes.push('Higher weekly mileage was limited to keep this plan within a safe high school range for the athlete\'s experience level.');
+  return plan;
 }
 
 // ---------------------------------------------------------------------------
