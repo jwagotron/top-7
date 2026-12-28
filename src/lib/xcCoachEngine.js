@@ -341,18 +341,37 @@ export function isHardKind(kind) { return HARD_KINDS.has(kind); }
 
 function zoneOf(zones, key) { return zones.find(z => z.key === key) || null; }
 
-function distLabel(km, units) {
-  const v = units === 'km' ? km : km / KM_PER_MI;
-  const r = Math.round(v * 10) / 10;
-  return r + ' ' + (units === 'km' ? 'km' : 'mi');
+const mi = (x) => x * KM_PER_MI;
+const DIST_EPS = 1e-8;
+function toUnits(km, units) { return units === 'km' ? Number(km) || 0 : (Number(km) || 0) / KM_PER_MI; }
+function fromUnits(v, units) { return units === 'km' ? v : v * KM_PER_MI; }
+function halfUnit(v) {
+  const r = Math.round(Number((v * 2).toFixed(8))) / 2;
+  return r === 0 ? 0 : r;
+}
+function floorHalf(v) {
+  const r = Math.floor(Number((v * 2).toFixed(8))) / 2;
+  return r === 0 ? 0 : r;
+}
+function ceilHalf(v) {
+  const r = Math.ceil(Number((v * 2).toFixed(8))) / 2;
+  return r === 0 ? 0 : r;
+}
+function minRunUnits(units) { return units === 'km' ? 1.5 : 1; }
+
+/** Clean distance label: whole or half units; races keep their authentic distance. */
+export function distLabel(km, units, kind = null) {
+  const v = toUnits(km, units);
+  const r = kind === 'race' ? Math.round(Number((v * 10).toFixed(8))) / 10 : halfUnit(v);
+  return String(r === 0 ? 0 : r) + ' ' + (units === 'km' ? 'km' : 'mi');
 }
 function roundDist(km, units) {
-  // Round to nearest 0.25 of the display unit for clean prescriptions.
-  const v = units === 'km' ? km : km / KM_PER_MI;
-  const r = Math.round(v * 4) / 4;
-  return units === 'km' ? r : r * KM_PER_MI;
+  // Round to nearest 0.5 of the display unit for clean prescriptions.
+  return fromUnits(halfUnit(toUnits(km, units)), units);
 }
-const mi = (x) => x * KM_PER_MI;
+export function roundTrainingDistance(km, units = 'mi') {
+  return fromUnits(Math.max(minRunUnits(units), halfUnit(toUnits(km, units))), units);
+}
 
 function paceText(zones, key) {
   const z = zoneOf(zones, key);
@@ -366,7 +385,7 @@ function paceText(zones, key) {
 export function buildWorkout({ kind, date, zones, units = 'mi', experience = 'intermediate', weeklyKm = null, phase = 'early_build', easyKm = null }) {
   const exp = normalizeExperience(experience);
   const baseEasyKm = easyKm != null ? easyKm : (weeklyKm ? weeklyKm * 0.16 : mi(exp === 'beginner' ? 2.5 : exp === 'varsity' ? 5 : 3.5));
-  const easyDist = Math.max(mi(exp === 'beginner' ? 1.5 : 2), roundDist(baseEasyKm, units));
+  const easyDist = roundTrainingDistance(Math.max(mi(exp === 'beginner' ? 1.5 : 2), roundDist(baseEasyKm, units)), units);
   const w = { date, kind, sport: 'run' };
   const zEasy = paceText(zones, 'easy');
   const zSteady = paceText(zones, 'steady');
@@ -390,7 +409,7 @@ export function buildWorkout({ kind, date, zones, units = 'mi', experience = 'in
     case 'tempo': {
       const tempoMi = exp === 'beginner' ? 1.5 : exp === 'varsity' ? 3 : 2;
       const warm = mi(exp === 'beginner' ? 1 : 1.5);
-      return { ...w, title: 'Tempo Run', run_type: 'tempo', intensity: 'moderate', distanceKm: roundDist(warm * 2 + mi(tempoMi), units), targetPace: zTempo, warmup: distLabel(warm, units) + ' easy jog at ' + zEasy + ', plus dynamic drills and 4 strides.', mainSet: (exp === 'beginner' ? '2 × ' + distLabel(mi(0.75), units) : distLabel(mi(tempoMi), units)) + ' at tempo pace ' + zTempo + ' (comfortably hard)' + (exp === 'beginner' ? ' with 2 minutes easy jog between.' : '.'), cooldown: distLabel(warm, units) + ' easy jog at ' + zEasy + '.', note: 'Tempo teaches the athlete to hold a strong, controlled effort. If they cannot speak a few words, they are going too fast.' };
+      return { ...w, title: 'Tempo Run', run_type: 'tempo', intensity: 'moderate', distanceKm: roundDist(warm * 2 + mi(tempoMi), units), targetPace: zTempo, warmup: distLabel(warm, units) + ' easy jog at ' + zEasy + ', plus dynamic drills and 4 strides.', mainSet: (exp === 'beginner' ? '2 × ' + distLabel(fromUnits(Math.max(0.5, halfUnit(toUnits(mi(0.75), units))), units), units) : distLabel(mi(tempoMi), units)) + ' at tempo pace ' + zTempo + ' (comfortably hard)' + (exp === 'beginner' ? ' with 2 minutes easy jog between.' : '.'), cooldown: distLabel(warm, units) + ' easy jog at ' + zEasy + '.', note: 'Tempo teaches the athlete to hold a strong, controlled effort. If they cannot speak a few words, they are going too fast.' };
     }
     case 'interval': {
       const reps = exp === 'beginner' ? 4 : exp === 'varsity' ? 6 : 5;
@@ -554,7 +573,7 @@ function fineDist(km) { return Math.round(km * 100) / 100; }
 function prescribeAdjustedWorkout(base, { distanceKm, intensity = 'standard', zones, units, experience, skipTypes = new Set(), protectedRecovery = false }) {
   if (!base || base.rest || base.kind === 'race' || !(base.distanceKm > 0)) return { ...base };
   const exp = normalizeExperience(experience);
-  const w = { ...base, distanceKm: distanceKm === base.distanceKm ? base.distanceKm : fineDist(distanceKm) };
+  const w = { ...base, distanceKm: roundTrainingDistance(distanceKm, units) };
   const level = protectedRecovery ? 'lower' : intensity;
   const p = (key) => adjustedPace(zones, key, level, units);
   const easy = paceText(zones, 'easy');
@@ -572,14 +591,17 @@ function prescribeAdjustedWorkout(base, { distanceKm, intensity = 'standard', zo
     if (ratio >= 1.2) warm = warm * Math.min(1.5, 1 + (ratio - 1) * 0.6);
     else if (ratio <= 0.85) warm = warm * Math.max(0.7, ratio + 0.1);
     warm = Math.min(warm, w.distanceKm * 0.3);
-    warm = roundDist(warm, units);
-    if (Math.abs(warm - originalWarm) < 0.01 && !(skipTypes.has('strides') && /strides/.test(base.warmup || ''))) {
+    let warmU = halfUnit(toUnits(warm, units));
+    const maxWarmU = toUnits(w.distanceKm, units) * 0.3;
+    if (warmU > maxWarmU + DIST_EPS) warmU = floorHalf(maxWarmU);
+    warm = fromUnits(warmU, units);
+    if (warmU > 0 && Math.abs(warm - originalWarm) < 0.01 && !(skipTypes.has('strides') && /strides/.test(base.warmup || ''))) {
       w.warmup = base.warmup;
       w.cooldown = base.cooldown;
     } else {
-    const warmText = distLabel(warm, units);
-    w.warmup = warmText + ' easy jog at ' + easy + (lower || skipTypes.has('strides') ? ', plus dynamic drills.' : ', plus dynamic drills and 4 relaxed strides.');
-    w.cooldown = warmText + ' easy jog at ' + easy + '.';
+    const warmText = warmU > 0 ? distLabel(warm, units) + ' easy jog' : 'Short easy jog';
+    w.warmup = warmText + ' at ' + easy + (lower || skipTypes.has('strides') ? ', plus dynamic drills.' : ', plus dynamic drills and 4 relaxed strides.');
+    w.cooldown = warmU > 0 ? distLabel(warm, units) + ' easy jog at ' + easy + '.' : 'Short easy jog at ' + easy + '.';
     }
   }
   const mainKm = Math.max(0, w.distanceKm - warm * 2);
@@ -592,8 +614,23 @@ function prescribeAdjustedWorkout(base, { distanceKm, intensity = 'standard', zo
         ? originalTempo * ratio
         : Math.min(mainKm, originalTempo * ratio * (lower ? 0.7 : 1.15));
       tempoKm = Math.min(tempoKm, mainKm);
+      const splitTempo = lower || exp === 'beginner';
+      const mainU = toUnits(mainKm, units);
+      let tempoU = halfUnit(toUnits(tempoKm, units));
+      if (splitTempo) {
+        let repU = halfUnit(toUnits(tempoKm, units) / 2);
+        repU = Math.min(repU, floorHalf(mainU / 2));
+        tempoU = repU >= 0.5 ? repU * 2 : Math.min(tempoU, floorHalf(mainU));
+      } else {
+        tempoU = Math.min(tempoU, floorHalf(mainU));
+      }
+      tempoKm = fromUnits(Math.max(0, tempoU), units);
       w.targetPace = p('tempo');
-      if (lower) {
+      if (tempoU < 0.5) {
+        w.mainSet = 'Run ' + distLabel(w.distanceKm, units) + ' easy at ' + easy + ', finishing with a few minutes at a controlled steady effort.';
+      } else if (splitTempo && tempoU < 1) {
+        w.mainSet = distLabel(tempoKm, units) + (lower ? ' at gentle tempo pace ' : ' at tempo pace ') + w.targetPace + '. Fill any remaining distance with easy running.';
+      } else if (lower) {
         w.mainSet = '2 × ' + distLabel(tempoKm / 2, units) + ' at gentle tempo pace ' + w.targetPace + ' with 2 minutes easy jog between. Fill any remaining distance with easy running.';
       } else if (higher) {
         w.mainSet = (exp === 'beginner' ? '2 × ' + distLabel(tempoKm / 2, units) + ' at tempo pace ' + w.targetPace + ' with 1 minute easy jog between.' : distLabel(tempoKm, units) + ' continuous at the quicker end of tempo pace ' + w.targetPace + '.') + ' Fill any remaining distance with easy running.';
