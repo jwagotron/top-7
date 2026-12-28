@@ -1,0 +1,248 @@
+// Unit tests for the AI Coach XC engine. Synthetic data only.
+// Run: node --test src/tests/wearables/xc-coach-engine.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  parseTimeToSeconds, formatSeconds, vdotFromRace, predictRaceTimeSec, estimateFitness,
+  computePaceZones, racePredictions, analyzeWearableContext, recoveryGuardrail,
+  suggestWorkout, buildTrainingPlan, toPlannedWorkoutPayload, buildAnonymizedCoachData,
+  buildCoachExplanationPrompt, KM_PER_MI, isHardKind,
+} from '../../lib/xcCoachEngine.js';
+
+const close = (a, b, tol) => Math.abs(a - b) <= tol;
+
+test('parseTimeToSeconds handles mm:ss, h:mm:ss and rejects junk', () => {
+  assert.equal(parseTimeToSeconds('19:30'), 1170);
+  assert.equal(parseTimeToSeconds('5:15'), 315);
+  assert.equal(parseTimeToSeconds('1:02:15'), 3735);
+  assert.equal(parseTimeToSeconds('abc'), null);
+  assert.equal(parseTimeToSeconds('5:75'), null);
+  assert.equal(parseTimeToSeconds(''), null);
+  assert.equal(formatSeconds(1170), '19:30');
+  assert.equal(formatSeconds(3735), '1:02:15');
+});
+
+test('VDOT from 5K matches Daniels tables within ~1 point', () => {
+  // Daniels: 5K 19:57 ~ VDOT 50, 24:08 ~ VDOT 40
+  assert.ok(close(vdotFromRace('5k', parseTimeToSeconds('19:57')), 50, 1.2), String(vdotFromRace('5k', 1197)));
+  assert.ok(close(vdotFromRace('5k', parseTimeToSeconds('24:08')), 40, 1.2), String(vdotFromRace('5k', 1448)));
+});
+
+test('VDOT from 3200m, 1600m, 1 mile and 800m is consistent with equivalent 5K', () => {
+  const v5 = vdotFromRace('5k', 1170);
+  for (const key of ['3200m', '1600m', '1mile', '800m']) {
+    const t = predictRaceTimeSec(v5, key);
+    const v = vdotFromRace(key, t);
+    assert.ok(close(v, v5, 0.05), key + ' ' + v);
+  }
+  // Faster PRs give higher VDOT
+  assert.ok(vdotFromRace('1600m', 300) > vdotFromRace('1600m', 360));
+  assert.ok(vdotFromRace('800m', 130) > vdotFromRace('800m', 160));
+  assert.equal(vdotFromRace('5k', 0), null);
+  assert.equal(vdotFromRace('unknown', 1000), null);
+});
+
+test('race predictions round-trip the input PR', () => {
+  const v = vdotFromRace('5k', 1170);
+  const preds = racePredictions(v);
+  assert.equal(preds.find(p => p.key === '5k').display, '19:30');
+  assert.equal(preds.length, 4);
+});
+
+test('fitness estimate prefers PR, falls back to stored PR, then VO2 max', () => {
+  const a = estimateFitness({ prDistance: '5k', prTimeSec: 1170, vo2Max: 40 });
+  assert.equal(a.source, 'pr');
+  const b = estimateFitness({ records: [{ distance_key: '1600m', time_seconds: 315, date_set: '2026-10-01' }], vo2Max: 40 });
+  assert.equal(b.source, 'stored_pr');
+  assert.equal(b.prDistance, '1600m');
+  const c = estimateFitness({ vo2Max: 54 });
+  assert.equal(c.source, 'vo2max');
+  assert.equal(c.vdot, 54);
+  assert.equal(estimateFitness({ vo2Max: 5 }), null);
+  assert.equal(estimateFitness({}), null);
+});
+
+test('pace zones are ordered fast-to-slow correctly and respect units', () => {
+  const v = vdotFromRace('5k', 1170);
+  const mi = computePaceZones(v, 'mi');
+  const km = computePaceZones(v, 'km');
+  assert.deepEqual(mi.map(z => z.key), ['easy', 'steady', 'tempo', 'interval', 'rep']);
+  for (let i = 1; i < mi.length; i++) assert.ok(mi[i].fastSec < mi[i - 1].fastSec, 'zones get faster');
+  for (const z of mi) assert.ok(z.fastSec < z.slowSec);
+  assert.ok(close(mi[0].fastSec / km[0].fastSec, KM_PER_MI, 0.01));
+  assert.ok(mi[0].display.endsWith('/mi'));
+  assert.ok(km[0].display.endsWith('/km'));
+  assert.match(mi[0].plain, /full sentences/);
+});
+
+const TODAY = new Date(2026, 11, 28, 12, 0, 0);
+function run(daysAgo, km) {
+  const d = new Date(2026, 11, 28 - daysAgo, 8, 0, 0);
+  return { started_at: d.toISOString(), sport: 'run', distance_m: km * 1000, moving_sec: km * 330, user_email: 'a@example.com' };
+}
+
+test('wearable context summarizes last 4 weeks and latest wellness', () => {
+  const acts = [run(1, 5), run(3, 8), run(8, 6), run(10, 6), run(40, 20), { ...run(2, 30), sport: 'bike' }];
+  const metrics = [
+    { date: '2026-12-20', readiness_score: 80, sleep_seconds: 8 * 3600 },
+    { date: '2026-12-28', readiness_score: 42, sleep_seconds: 5.5 * 3600, resting_hr: 55 },
+  ];
+  const ctx = analyzeWearableContext({ activities: acts, metrics, today: TODAY });
+  assert.equal(ctx.runCount, 4);
+  assert.ok(close(ctx.avgWeeklyKm, 25 / 4, 0.001));
+  assert.equal(ctx.longestRunKm, 8);
+  assert.equal(ctx.readinessScore, 42);
+  assert.ok(close(ctx.sleepHours, 5.5, 0.001));
+  assert.equal(ctx.latestMetricDate, '2026-12-28');
+  const g = recoveryGuardrail(ctx);
+  assert.equal(g.lowRecovery, true);
+  assert.match(g.message, /Easy\/Recovery/);
+  const empty = analyzeWearableContext({ activities: [], metrics: [], today: TODAY });
+  assert.equal(empty.hasRuns, false);
+  assert.equal(empty.avgWeeklyKm, null);
+});
+
+test('low readiness or short sleep downgrades a hard workout to recovery', () => {
+  const fitness = estimateFitness({ prDistance: '5k', prTimeSec: 1260 });
+  const hard = suggestWorkout({ fitness, focus: 'interval', date: '2026-12-29', context: { readinessScore: 45 } });
+  assert.equal(hard.downgraded, true);
+  assert.equal(hard.workout.kind, 'recovery');
+  assert.ok(hard.watchFor.some(w => /Recovery is low/.test(w)));
+  const sleep = suggestWorkout({ fitness, focus: 'tempo', date: '2026-12-29', context: { sleepHours: 5 } });
+  assert.equal(sleep.workout.kind, 'recovery');
+  const ok = suggestWorkout({ fitness, focus: 'interval', date: '2026-12-29', context: { readinessScore: 80, sleepHours: 8 } });
+  assert.equal(ok.workout.kind, 'interval');
+  assert.equal(ok.downgraded, false);
+  assert.ok(ok.workout.targetPace.includes('/mi'));
+  assert.ok(ok.why.length >= 2);
+});
+
+test('hard workout next to an already planned hard day becomes easy', () => {
+  const fitness = estimateFitness({ prDistance: '5k', prTimeSec: 1260 });
+  const res = suggestWorkout({
+    fitness, focus: 'tempo', date: '2026-12-30',
+    recentPlanned: [{ scheduled_date: '2026-12-29', run_type: 'interval' }],
+  });
+  assert.equal(res.workout.kind, 'easy');
+  assert.equal(res.downgraded, true);
+});
+
+test('auto-recommend returns a structured workout for each focus', () => {
+  const fitness = estimateFitness({ vo2Max: 48 });
+  for (const focus of ['auto', 'easy', 'tempo', 'interval', 'hill_repeats', 'long_run', 'shakeout']) {
+    const r = suggestWorkout({ fitness, focus, date: '2026-12-31', units: 'km' });
+    assert.ok(r.workout.title, focus);
+    assert.ok(r.workout.distanceKm > 0, focus);
+    assert.ok(r.workout.mainSet, focus);
+  }
+});
+
+test('multi-week plans: safe progression, no back-to-back hard days, long run capped', () => {
+  const fitness = estimateFitness({ prDistance: '5k', prTimeSec: 1170 });
+  for (const phase of ['summer_base', 'early_build', 'mid_season', 'championship_taper']) {
+    for (const experience of ['beginner', 'intermediate', 'varsity']) {
+      for (const daysPerWeek of [4, 5, 6]) {
+        for (const raceDay of [null, 'saturday', 'wednesday']) {
+          for (const weeks of [1, 2, 4]) {
+            for (const avg of [null, 8, 25, 45]) {
+              const p = buildTrainingPlan({ fitness, weeks, phase, experience, daysPerWeek, raceDay, startDate: '2026-12-30', context: avg ? { avgWeeklyMi: avg } : {} });
+              const tag = [phase, experience, daysPerWeek, raceDay, weeks, avg].join('/');
+              assert.equal(p.weeks.length, weeks, tag);
+              p.weeks.forEach((w, i) => {
+                assert.equal(w.days.length, 7, tag);
+                if (i > 0) assert.ok(w.changePct == null || w.changePct <= 10, tag + ' jump ' + w.changePct);
+                const total = w.days.reduce((a, d) => a + d.distanceKm, 0);
+                for (const d of w.days) {
+                  if (d.kind === 'long_run') assert.ok(d.distanceKm <= total * 0.27 + 1e-6, tag + ' long run share');
+                }
+                for (let j = 1; j < 7; j++) {
+                  assert.ok(!(isHardKind(w.days[j].kind) && isHardKind(w.days[j - 1].kind)), tag + ' back-to-back hard: ' + w.days.map(d => d.kind).join(','));
+                }
+                const hard = w.days.filter(d => isHardKind(d.kind)).length;
+                assert.ok(hard <= 2, tag + ' hard days ' + hard);
+                const running = w.days.filter(d => !d.rest).length;
+                assert.ok(running <= Math.max(daysPerWeek, raceDay ? daysPerWeek + 1 : daysPerWeek), tag + ' running days ' + running);
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test('taper reduces volume and championship week is lighter', () => {
+  const fitness = estimateFitness({ prDistance: '5k', prTimeSec: 1170 });
+  const p = buildTrainingPlan({ fitness, weeks: 4, phase: 'championship_taper', experience: 'varsity', daysPerWeek: 5, raceDay: 'saturday', startDate: '2026-12-28', context: { avgWeeklyMi: 30 } });
+  assert.ok(p.weeks[3].totalKm < p.weeks[0].totalKm);
+  assert.ok(p.weeks[1].changePct < 0);
+});
+
+test('plan starts on Monday of the start week', () => {
+  const fitness = estimateFitness({ prDistance: '5k', prTimeSec: 1170 });
+  const p = buildTrainingPlan({ fitness, startDate: '2026-12-30' }); // Wednesday
+  assert.equal(p.weeks[0].startDate, '2026-12-28');
+  assert.equal(p.weeks[0].days[0].weekday, 'Monday');
+});
+
+test('PlannedWorkout payload uses only schema fields and valid enums', () => {
+  const fitness = estimateFitness({ prDistance: '5k', prTimeSec: 1170 });
+  const allowed = new Set(['plan_id', 'team_id', 'title', 'description', 'sport', 'run_type', 'scheduled_date', 'target_duration_minutes', 'target_distance_km', 'target_pace', 'warmup_description', 'main_set_description', 'cooldown_description', 'intensity', 'status', 'athlete_feedback', 'assigned_to', 'coach_notes', 'athlete_message']);
+  const runTypes = new Set(['easy', 'long_run', 'tempo', 'interval', 'fartlek', 'hill_repeats', 'race', 'recovery', 'progression']);
+  const intensities = new Set(['easy', 'moderate', 'hard', 'race_pace', 'recovery']);
+  const plan = buildTrainingPlan({ fitness, weeks: 4, phase: 'mid_season', experience: 'varsity', daysPerWeek: 6, raceDay: 'saturday', startDate: '2026-12-28' });
+  let count = 0;
+  for (const w of plan.weeks) for (const d of w.days) {
+    const p = toPlannedWorkoutPayload(d, { athleteEmail: 'athlete@example.com', teamId: 'team1', units: 'mi' });
+    if (d.rest) { assert.equal(p, null); continue; }
+    count++;
+    for (const k of Object.keys(p)) assert.ok(allowed.has(k), 'unexpected field ' + k);
+    for (const req of ['title', 'sport', 'scheduled_date']) assert.ok(p[req], req);
+    assert.ok(runTypes.has(p.run_type), p.run_type);
+    assert.ok(intensities.has(p.intensity), p.intensity);
+    assert.match(p.scheduled_date, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(p.assigned_to, 'athlete@example.com');
+    assert.equal(p.team_id, 'team1');
+    assert.equal(p.status, 'upcoming');
+    assert.ok(p.target_distance_km > 0);
+  }
+  assert.ok(count > 10);
+});
+
+test('anonymized LLM data strips names, emails, school, DOB and raw payloads', () => {
+  const anon = buildAnonymizedCoachData({
+    vdot: 48.234,
+    pr_distance: '5k',
+    pr_time_sec: 1260,
+    vo2_max: 50,
+    avg_weekly_miles: 22.26,
+    readiness_score: 71,
+    season_phase: 'early_build',
+    experience_level: 'beginner',
+    athlete_name: 'Jane Doe',
+    name: 'Jane Doe',
+    email: 'jane@example.com',
+    athlete_email: 'jane@example.com',
+    school: 'Boone High',
+    birth_date: '2011-04-02',
+    raw_payload: '{"secret":1}',
+    workout: { title: 'Tempo Run', run_type: 'tempo', distanceKm: 6.4 },
+  });
+  const json = JSON.stringify(anon);
+  for (const bad of ['Jane', 'Doe', '@', 'example.com', 'Boone', '2011', 'secret', 'raw_payload']) {
+    assert.ok(!json.includes(bad), 'leaked ' + bad + ' in ' + json);
+  }
+  const allowed = new Set(['vdot', 'pr_distance', 'pr_time_sec', 'vo2_max', 'avg_weekly_miles', 'readiness_score', 'sleep_hours', 'season_phase', 'experience_level', 'workout_summary']);
+  for (const k of Object.keys(anon)) assert.ok(allowed.has(k), k);
+  assert.equal(anon.vdot, 48.2);
+  assert.match(anon.workout_summary, /Tempo Run/);
+
+  // Injection through allowed string fields is dropped.
+  const inj = buildAnonymizedCoachData({ pr_distance: 'jane@example.com', season_phase: 'Jane Doe', experience_level: 'Boone High', plan_summary: 'Plan for Jane <jane@x.com>' });
+  assert.equal(inj.pr_distance, undefined);
+  assert.equal(inj.season_phase, undefined);
+  const prompt = buildCoachExplanationPrompt(anon);
+  assert.ok(!prompt.includes('@'));
+  assert.ok(prompt.includes('"vdot":48.2'));
+});
