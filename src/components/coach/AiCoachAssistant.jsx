@@ -20,7 +20,7 @@ import {
   PR_DISTANCES, KM_PER_MI, WORKOUT_FOCUSES, SEASON_PHASES, EXPERIENCE_LEVELS,
   parseTimeToSeconds, formatSeconds, estimateFitness, racePredictions, fitnessLabel,
   computePaceZones, analyzeWearableContext, suggestWorkout, buildTrainingPlan,
-  toPlannedWorkoutPayload, buildAnonymizedCoachData, buildCoachExplanationPrompt,
+  toPlannedWorkoutPayload, buildAnonymizedCoachData,
   toDateStr, normalizeDistanceKey,
 } from '@/lib/xcCoachEngine';
 
