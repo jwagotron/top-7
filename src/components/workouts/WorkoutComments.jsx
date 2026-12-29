@@ -9,17 +9,24 @@ import { useAuth } from '@/lib/AuthContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { resolveCommentParticipants } from '@/lib/commentParticipants';
 import { displayName } from '@/lib/displayName';
+import SafetyActions, { useSafety } from '@/components/safety/SafetyActions';
+import { containsObjectionableLanguage, OBJECTIONABLE_MESSAGE } from '@/lib/moderation';
+import { toast } from 'sonner';
 
 export default function WorkoutComments({ workoutId, role = 'athlete', defaultExpanded = false }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [commentText, setCommentText] = useState('');
+  const { blocked } = useSafety(user?.email);
 
   // Fetch comments
   const { data: comments = [] } = useQuery({
     queryKey: ['workout-comments', workoutId],
-    queryFn: () => base44.entities.WorkoutComment.filter({ workout_id: workoutId }),
+    queryFn: async () => {
+      const rows = await base44.entities.WorkoutComment.filter({ workout_id: workoutId });
+      return rows || [];
+    },
     enabled: !!workoutId,
   });
 
@@ -37,6 +44,10 @@ export default function WorkoutComments({ workoutId, role = 'athlete', defaultEx
   // Add comment mutation
   const addCommentMutation = useMutation({
     mutationFn: async (content) => {
+      if (containsObjectionableLanguage(content)) {
+        toast.error(OBJECTIONABLE_MESSAGE);
+        throw new Error(OBJECTIONABLE_MESSAGE);
+      }
       // Record who else may read this comment (the athlete and their coach(es)).
       const participants = await resolveCommentParticipants(workoutId, user, role);
       return base44.entities.WorkoutComment.create({
@@ -83,7 +94,7 @@ export default function WorkoutComments({ workoutId, role = 'athlete', defaultEx
             <p className="text-xs text-muted-foreground text-center py-2">No comments yet</p>
           ) : (
             <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-              {comments.map((comment) => (
+              {comments.filter((c) => !blocked.has(String(c.user_email || '').toLowerCase())).map((comment) => (
                 <div key={comment.id} className="bg-muted/30 rounded-lg p-2.5">
                   <div className="flex items-start justify-between gap-2 mb-1">
                     <div className="flex items-center gap-1.5">
@@ -104,6 +115,18 @@ export default function WorkoutComments({ workoutId, role = 'athlete', defaultEx
                     </span>
                   </div>
                   <p className="text-xs text-foreground">{comment.content}</p>
+                  {comment.user_email && comment.user_email !== user?.email && (
+                    <div className="flex justify-end mt-1">
+                      <SafetyActions
+                        compact
+                        contentType="workout_comment"
+                        contentId={comment.id}
+                        authorEmail={comment.user_email}
+                        authorName={comment.user_name}
+                        snapshot={comment.content}
+                      />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
