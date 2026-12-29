@@ -28,6 +28,9 @@ import { cn } from '@/lib/utils';
 import { useUnits } from '@/hooks/useUnits';
 import { APP_NAME } from '@/lib/branding';
 import { displayName } from '@/lib/displayName';
+import SafetyActions, { useSafety } from '@/components/safety/SafetyActions';
+import { isSafetyRecord, isHiddenByBlock, containsObjectionableLanguage, OBJECTIONABLE_MESSAGE } from '@/lib/moderation';
+import { toast } from 'sonner';
 
 const priorityColors = {
   A: 'bg-destructive/10 text-destructive border-destructive/20',
@@ -214,19 +217,33 @@ export default function AthleteProfile() {
     enabled: !!athleteEmail,
   });
 
+  const { blocked: safetyBlocked } = useSafety(user?.email);
   const thread = allMessages.filter(m =>
-    (m.sender_email === user?.email && m.recipient_email === athleteEmail) ||
-    (m.sender_email === athleteEmail && m.recipient_email === user?.email)
+    !isSafetyRecord(m) &&
+    !isHiddenByBlock(m, user?.email, safetyBlocked) &&
+    ((m.sender_email === user?.email && m.recipient_email === athleteEmail) ||
+    (m.sender_email === athleteEmail && m.recipient_email === user?.email))
   ).sort((a, b) => new Date(a.created_date) - new Date(b.created_date));
 
   const sendMut = useMutation({
-    mutationFn: (body) => base44.entities.CoachMessage.create({
+    mutationFn: (body) => {
+      if (containsObjectionableLanguage(body)) {
+        toast.error(OBJECTIONABLE_MESSAGE);
+        throw new Error(OBJECTIONABLE_MESSAGE);
+      }
+      if (safetyBlocked.has(String(athleteEmail || '').toLowerCase())) {
+        const msg = 'You blocked this user. Unblock them from Messages to send a message.';
+        toast.error(msg);
+        throw new Error(msg);
+      }
+      return base44.entities.CoachMessage.create({
       sender_email: user?.email,
       sender_name: displayName(user),
       recipient_email: athleteEmail,
       subject: 'Coach Note',
       body,
-    }),
+    });
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['messages-thread'] });
       setReplyBody('');
@@ -639,6 +656,11 @@ export default function AthleteProfile() {
                       <p className={cn('text-[10px] mt-1', isFromMe ? 'text-primary-foreground/60' : 'text-muted-foreground')}>
                         {isFromMe ? 'You' : (msg.sender_name || 'Athlete')} · {format(new Date(msg.created_date), 'MMM d, h:mm a')}
                       </p>
+                      {!isFromMe && (
+                        <div className="flex justify-end -mb-1">
+                          <SafetyActions compact contentType="message" contentId={msg.id} authorEmail={msg.sender_email} authorName={msg.sender_name} snapshot={msg.body} />
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
