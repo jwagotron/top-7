@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Send } from 'lucide-react';
 import { toast } from 'sonner';
+import { containsObjectionableLanguage, OBJECTIONABLE_MESSAGE } from '@/lib/moderation';
 import { base44 } from '@/api/base44Client';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -41,7 +42,12 @@ export default function WorkoutFeedbackDialog({ open, onOpenChange, workout, ath
   }, [open, workout?.id]);
 
   const sendMut = useMutation({
-    mutationFn: () => base44.entities.AthleteFeedback.create({
+    mutationFn: () => {
+    if (containsObjectionableLanguage(feedback.notes)) {
+      toast.error(OBJECTIONABLE_MESSAGE);
+      throw new Error(OBJECTIONABLE_MESSAGE);
+    }
+    return base44.entities.AthleteFeedback.create({
       workout_id: workout.id,
       athlete_email: athleteEmail,
       rpe: feedback.rpe || undefined,
@@ -49,7 +55,8 @@ export default function WorkoutFeedbackDialog({ open, onOpenChange, workout, ath
       energy_level: feedback.energy_level || undefined,
       notes: feedback.notes.trim() || undefined,
       completion_status: 'completed',
-    }),
+    });
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['athlete-feedback-workout', workout.id, athleteEmail] });
       qc.invalidateQueries({ queryKey: ['athlete-feedback'] });
