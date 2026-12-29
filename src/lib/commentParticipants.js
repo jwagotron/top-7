@@ -9,13 +9,25 @@ import { base44 } from '@/api/base44Client';
  */
 export async function resolveCommentParticipants(workoutId, user, role) {
   const out = {};
+  const coachSet = new Set();
   try {
     const planned = await base44.entities.PlannedWorkout.filter({ id: workoutId });
     const pw = planned?.[0];
     if (pw) {
       if (pw.assigned_to && typeof pw.assigned_to === 'string') out.athlete_email = pw.assigned_to;
-      if (pw.created_by) out.coach_emails = [pw.created_by];
+      if (pw.created_by) coachSet.add(pw.created_by);
       if (!out.athlete_email && role === 'athlete') out.athlete_email = user?.email;
+      if (out.athlete_email) {
+        try {
+          const memberships = await base44.entities.TeamMembership.filter({ athlete_email: out.athlete_email, status: 'active' });
+          for (const m of memberships || []) {
+            if (m.coach_email) coachSet.add(m.coach_email);
+          }
+        } catch {
+          // keep pw.created_by
+        }
+      }
+      if (coachSet.size) out.coach_emails = [...coachSet];
       return out;
     }
   } catch {
