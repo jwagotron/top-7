@@ -22,6 +22,7 @@ import RaceGoalForm from '@/components/athlete/RaceGoalForm';
 import CoachNoteForm from '@/components/athlete/CoachNoteForm';
 import AthleteRecordsCard from '@/components/athlete/AthleteRecordsCard';
 import AthleteSyncedActivities from '@/components/athlete/AthleteSyncedActivities';
+import WorkoutComments from '@/components/workouts/WorkoutComments';
 import { parseDateOnly } from '@/lib/dateUtils';
 import { useAuth } from '@/lib/AuthContext';
 import { cn } from '@/lib/utils';
@@ -582,6 +583,9 @@ export default function AthleteProfile() {
                         'bg-primary/10 text-primary border-primary/20')}>
                         {done ? '✓ Done' : missed ? '✗ Missed' : 'Upcoming'}
                       </Badge>
+                    </div>
+                    <div className="mt-3 pt-2 border-t border-border/50">
+                      <WorkoutComments workoutId={w.id} role={viewingSelf ? 'athlete' : 'coach'} />
                     </div>
                   </CardContent>
                 </Card>
