@@ -71,6 +71,9 @@ export default function Support() {
                 <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
                   Email us with the email address on your Top 7 account and a short description of what you need help with.
                 </p>
+                <p className="text-sm text-muted-foreground mt-3 leading-relaxed">
+                  <strong>Reporting content or users:</strong> tap <strong>Report</strong> on any message or workout comment, or <strong>Block user</strong> to hide someone&rsquo;s messages and comments. You can also email us to report content. We review every report within 24 hours and remove offending content and eject abusive users.
+                </p>
                 <a
                   href="mailto:dan@stratagemims.com?subject=Top%207%20Support"
                   className="inline-flex items-center justify-center rounded-xl bg-primary text-primary-foreground px-4 py-2.5 text-sm font-bold hover:bg-primary/90 transition-colors mt-4"
