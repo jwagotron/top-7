@@ -16,6 +16,9 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { APP_NAME } from '@/lib/branding';
 import { toast } from 'sonner';
 import { displayName } from '@/lib/displayName';
+import SafetyActions, { useSafety } from '@/components/safety/SafetyActions';
+import SafetyPanel from '@/components/safety/SafetyPanel';
+import { isSafetyRecord, isHiddenByBlock, containsObjectionableLanguage, OBJECTIONABLE_MESSAGE } from '@/lib/moderation';
 
 export default function Messages() {
   const [showCompose, setShowCompose] = useState(false);
@@ -31,9 +34,27 @@ export default function Messages() {
     enabled: !!user?.email,
   });
 
+  const { blocked } = useSafety(user?.email);
+
   const messages = allMessages.filter(m =>
-    m.recipient_email === user?.email || m.sender_email === user?.email
+    (m.recipient_email === user?.email || m.sender_email === user?.email) &&
+    !isSafetyRecord(m) &&
+    !isHiddenByBlock(m, user?.email, blocked)
   );
+
+  // Safety checks before any message is sent: objectionable language, and blocked users.
+  const guardSend = (d) => {
+    if (containsObjectionableLanguage(`${d?.subject || ''} ${d?.body || ''}`)) {
+      toast.error(OBJECTIONABLE_MESSAGE);
+      throw new Error(OBJECTIONABLE_MESSAGE);
+    }
+    if (d?.recipient_email && blocked.has(String(d.recipient_email).trim().toLowerCase())) {
+      const msg = 'You blocked this user. Unblock them from Messages to send a message.';
+      toast.error(msg);
+      throw new Error(msg);
+    }
+    return d;
+  };
 
   const detailMatch = location.pathname.match(/^\/messages\/([^/]+)$/);
   const selectedId = detailMatch ? decodeURIComponent(detailMatch[1]) : null;
@@ -63,7 +84,7 @@ export default function Messages() {
   });
 
   const createMut = useMutation({
-    mutationFn: (d) => base44.entities.CoachMessage.create(d),
+    mutationFn: (d) => base44.entities.CoachMessage.create(guardSend(d)),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['messages', user?.email] }); setShowCompose(false); },
     onError: (error) => toast.error(error?.message || 'Could not send message. Please try again.'),
   });
@@ -181,6 +202,16 @@ export default function Messages() {
                     <Button variant="ghost" size="sm" className="lg:hidden h-8 px-2 gap-1 -ml-1" onClick={() => navigate(-1)}>
                       ← Back
                     </Button>
+                    {selected.sender_email !== user?.email && (
+                      <SafetyActions
+                        contentType="message"
+                        contentId={selected.id}
+                        authorEmail={selected.sender_email}
+                        authorName={selected.sender_name}
+                        snapshot={`${selected.subject || ''} — ${selected.body || ''}`}
+                        onBlocked={() => navigate('/messages', { replace: true })}
+                      />
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"
@@ -226,6 +257,7 @@ export default function Messages() {
             )}
           </div>
         </div>
+        <SafetyPanel />
       </div>
 
       <ComposeDialog
