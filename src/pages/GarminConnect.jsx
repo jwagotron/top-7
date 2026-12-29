@@ -249,7 +249,7 @@ export default function GarminConnect() {
             </h2>
             <p className="text-sm text-muted-foreground">
               {WEARABLES_BACKEND_ENABLED
-                ? 'Automatic Garmin Connect sync is open for our South Carolina pilot. Complete the consent steps below to link your Garmin watch, or export a .fit file and use Import File above. Fitbit/Pixel Watch, Apple Watch, and Android Health Connect are planned next.'
+                ? 'Automatic Garmin Connect sync is open for our South Carolina pilot. Complete the consent steps below to link your Garmin watch, or export a .fit file and use Import File above. Garmin and Apple Watch (in the Top 7 iPhone app) are live. Fitbit/Pixel Watch and Android Health Connect are planned next.'
                 : 'We\'re building automatic sync for Garmin first, then Fitbit and Pixel Watch, Apple Watch and Android Health Connect. It will start as a small South Carolina pilot. Until then, export a .fit file from Garmin Connect and use Import File above.'}
             </p>
           </CardContent>
