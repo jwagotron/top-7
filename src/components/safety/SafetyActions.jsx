@@ -60,6 +60,7 @@ export default function SafetyActions({ contentType, contentId, authorEmail, aut
         await blockUser({ user, blockedEmail: authorEmail, blockedName: authorName });
       }
       qc.invalidateQueries({ queryKey: [SAFETY_QUERY_KEY] });
+      qc.invalidateQueries({ queryKey: ['safety-reports'] });
       qc.invalidateQueries({ queryKey: ['messages'] });
       setReportOpen(false);
       setDetails('');
