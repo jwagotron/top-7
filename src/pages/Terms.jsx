@@ -39,6 +39,19 @@ export default function Terms() {
         <li>You agree not to attempt unauthorized access, scrape data, interfere with service operation, or violate any applicable law.</li>
       </ul>
 
+      <h2>3a. Messages, Comments &amp; Community Safety</h2>
+      <p>
+        Top 7 has no tolerance for objectionable content or abusive users. Messages, workout comments,
+        and notes must not contain harassment, bullying, hate speech, threats, sexual content, or spam.
+        Messages and comments are checked for objectionable language before they are posted.
+      </p>
+      <ul>
+        <li><strong>Report:</strong> tap <strong>Report</strong> on any message or comment from another user to flag it. You can also choose <strong>Report &amp; block</strong>.</li>
+        <li><strong>Block:</strong> tap <strong>Block user</strong> to hide that user&rsquo;s messages and comments from you. You can unblock them from the Messages page.</li>
+        <li><strong>Our commitment:</strong> we review every report within 24 hours and remove offending content and eject users who post it.</li>
+        <li>You can also report content or a user by emailing <a href={`mailto:${OPERATOR_CONTACT_EMAIL}`}>{OPERATOR_CONTACT_EMAIL}</a>.</li>
+      </ul>
+
       <h2>4. Third-Party Wearable Services &amp; Garmin Connect Flow-Down Terms</h2>
       <p>
         Connecting a wearable service (such as Garmin Connect, Google Health / Fitbit, Apple Health,

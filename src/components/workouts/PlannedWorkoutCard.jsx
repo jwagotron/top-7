@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { parseDateOnly } from '@/lib/dateUtils';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
+import { containsObjectionableLanguage, OBJECTIONABLE_MESSAGE } from '@/lib/moderation';
 import WorkoutComments from '@/components/workouts/WorkoutComments';
 import { resolveCommentParticipants } from '@/lib/commentParticipants';
 import CompletionFeedbackPrompt from '@/components/workouts/CompletionFeedbackPrompt';
@@ -98,6 +99,10 @@ export default function PlannedWorkoutCard({
     setSavingFeedback(true);
     try {
       if (feedback.trim()) {
+        if (containsObjectionableLanguage(feedback)) {
+          toast.error(OBJECTIONABLE_MESSAGE);
+          return;
+        }
         const participants = await resolveCommentParticipants(planned.id, user, 'athlete');
         await base44.entities.WorkoutComment.create({
           workout_id: planned.id,
